@@ -661,7 +661,7 @@ func registerMCPWrites(s *mcp.Server, perms map[string]auth.Permission, d *mcpDe
 		})
 
 	addMCPTool(s, perms, "create_project",
-		"Creates a project in a team and returns it: {id, team_id, name, board_id, columns}. Needs team_id (from list_teams) and name. "+
+		"Creates a project in a team and returns it: {id, team_id, name, key, board_id, columns}. key is the letters of its ticket ids (MMA-12), chosen from the name. Needs team_id (from list_teams) and name. "+
 			"The project comes with a board that has a column per status the team has. Open browsers show the new project live.",
 		auth.ProjectWrite, true, func(ctx context.Context, me auth.Identity, in createProjectArgs) (any, error) {
 			p, err := d.projects.Create(ctx, me.AccountID, project.CreateParams{TeamID: in.TeamID, Name: in.Name})

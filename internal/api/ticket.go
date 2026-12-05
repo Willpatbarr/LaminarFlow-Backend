@@ -69,6 +69,8 @@ type ticketBody struct {
 	ProjectID   string  `json:"project_id"`
 	Title       string  `json:"title"`
 	Description string  `json:"description"`
+	Number      *int    `json:"number" doc:"The ticket's number within its project. Counts up from 1, is never reused, and never changes. Null only for a ticket written around the API."`
+	Identifier  *string `json:"identifier" doc:"What a person calls the ticket: the project's key, a hyphen, and number - MMA-12. It follows the project's key, so it changes if the key does. Null when number is, or when the project has no key."`
 	StatusID    *string `json:"status_id" doc:"Null is normal - no status is sacred, so a ticket may have none."`
 	AssigneeID  *string `json:"assignee_id" doc:"Null is normal - an unassigned ticket."`
 
@@ -315,6 +317,8 @@ func asBody(t ticket.Ticket) ticketBody {
 		ProjectID:   t.ProjectID,
 		Title:       t.Title,
 		Description: t.Description,
+		Number:      t.Number,
+		Identifier:  t.Identifier,
 		StatusID:    t.StatusID,
 		AssigneeID:  t.AssigneeID,
 		EpicID:      t.EpicID,

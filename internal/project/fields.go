@@ -23,6 +23,7 @@ import "github.com/Willpatbarr/LaminarFlow-Backend/internal/filter"
 // it looks like.
 var Fields = filter.Schema{
 	"name":       {Expr: "p.name", Kind: filter.Text},
+	"key":        {Expr: "p.key", Kind: filter.Text},
 	"team":       {Expr: "p.team_id", Kind: filter.UUID},
 	"created_at": {Expr: "p.created_at", Kind: filter.Time},
 	"updated_at": {Expr: "p.updated_at", Kind: filter.Time},

@@ -5,6 +5,7 @@
 ║      CodeTeamNotFound       const
 ║      CodeTeamNameTaken      const
 ║      CodeProjectNotFound    const
+║      CodeProjectKeyTaken    const
 ╠═ reached from ════════════════════════════════════════════════════════════════════════
 ║      NewHumaAPI  →  POST /api/v1/teams · POST /api/v1/projects
 ║                     POST /api/v1/teams/list · POST /api/v1/projects/list
@@ -30,6 +31,7 @@ const (
 	CodeTeamNotFound    = "team_not_found"
 	CodeTeamNameTaken   = "team_name_taken"
 	CodeProjectNotFound = "project_not_found"
+	CodeProjectKeyTaken = "project_key_taken"
 )
 
 // Creation responses carry what was seeded rather than only the new id, so a client can
@@ -80,6 +82,7 @@ type projectBody struct {
 	ID      string              `json:"id"`
 	TeamID  string              `json:"team_id"`
 	Name    string              `json:"name"`
+	Key     *string             `json:"key" doc:"The letters of the project's ticket ids: 3 to 5 capital letters, unique within the workspace. A ticket of project MMA is MMA-12. Null only for a project created before keys existed and not yet given one."`
 	BoardID *string             `json:"board_id" doc:"The board seeded on creation. Null when bare - a project with no board is legal."`
 	Columns []projectColumnBody `json:"columns" doc:"One per status the team had. Empty when bare."`
 }
@@ -94,7 +97,8 @@ type renameTeamInput struct {
 type renameProjectInput struct {
 	ID   string `path:"id" format:"uuid"`
 	Body struct {
-		Name string `json:"name" required:"true" minLength:"1" maxLength:"100" doc:"1 to 100 characters (not bytes), and not only whitespace."`
+		Name string  `json:"name" required:"true" minLength:"1" maxLength:"100" doc:"1 to 100 characters (not bytes), and not only whitespace."`
+		Key  *string `json:"key,omitempty" pattern:"^[A-Z]{3,5}$" doc:"A new key: 3 to 5 capital letters, unique within the workspace. Optional; omitted leaves the key as it is. Changing it changes the id of every ticket in the project - MMA-12 becomes MOB-12 - and the numbers stay."`
 	}
 }
 
@@ -108,6 +112,7 @@ type createProjectInput struct {
 		TeamID string `json:"team_id" required:"true" format:"uuid"`
 		Name   string `json:"name" required:"true" minLength:"1" maxLength:"100" doc:"1 to 100 characters (not bytes), and not only whitespace."`
 		Bare   bool   `json:"bare,omitempty" default:"false" doc:"Skip the board. A project with no board is legal and renders empty. Optional; omitted means false, a project with its board."`
+		Key    string `json:"key,omitempty" pattern:"^[A-Z]{3,5}$" doc:"The letters of the project's ticket ids: 3 to 5 capital letters, unique within the workspace. Optional; omitted means one is chosen from the name - the initials of three or more words, otherwise the first three letters - with a letter added if that is taken."`
 	}
 }
 
@@ -144,6 +149,9 @@ func asProjectBody(p project.Project) projectBody {
 		Name:    p.Name,
 		Columns: make([]projectColumnBody, len(p.Columns)),
 	}
+	if p.Key != "" {
+		out.Key = &p.Key
+	}
 	if p.BoardID != "" {
 		out.BoardID = &p.BoardID
 	}
@@ -178,8 +186,15 @@ func projectError(err error) error {
 		return e
 	}
 
-	if errors.Is(err, project.ErrNotFound) {
+	switch {
+	case errors.Is(err, project.ErrNotFound):
 		return NewError(http.StatusNotFound, CodeProjectNotFound, "no such team or project")
+	case errors.Is(err, project.ErrKeyTaken):
+		return NewError(http.StatusConflict, CodeProjectKeyTaken,
+			"another project of this workspace already has that key")
+	case errors.Is(err, project.ErrKeyInvalid):
+		return newFieldError(defaultCode(http.StatusUnprocessableEntity),
+			"the key was not accepted", "body.key", "a project key is 3 to 5 capital letters")
 	}
 
 	return err
@@ -308,7 +323,8 @@ func registerBootstrap(api huma.API, teamSvc *team.Service, projSvc *project.Ser
 		Summary:     "Create a project, with the board it renders with",
 		Description: "Seeds one board with a column per status the team has, each mapped to that status. " +
 			"This is the second bootstrap point: board is project-scoped, so it cannot be seeded when the " +
-			"team is created. A project created from a bare team gets a board with no columns.",
+			"team is created. A project created from a bare team gets a board with no columns. " +
+			"409 `project_key_taken` when `key` is given and another project of the workspace has it.",
 		Metadata: needs(auth.ProjectWrite),
 	}, func(ctx context.Context, in *createProjectInput) (*createdOutput[projectBody], error) {
 		me, _ := auth.FromContext(ctx)
@@ -319,6 +335,7 @@ func registerBootstrap(api huma.API, teamSvc *team.Service, projSvc *project.Ser
 					TeamID: in.Body.TeamID,
 					Name:   in.Body.Name,
 					Bare:   in.Body.Bare,
+					Key:    in.Body.Key,
 				})
 				return p, p.ID, err
 			},
@@ -359,14 +376,15 @@ func registerBootstrap(api huma.API, teamSvc *team.Service, projSvc *project.Ser
 		OperationID: "update-project",
 		Method:      http.MethodPut,
 		Path:        V1 + "/projects/{id}",
-		Summary:     "Rename a project",
+		Summary:     "Rename a project, or change its key",
 		Description: "Last write wins: a project has no version, so there is no `If-Match`. Project names are not " +
-			"unique. Announced as `project.updated`.",
+			"unique; keys are, within the workspace, and a taken one is 409 `project_key_taken`. " +
+			"Announced as `project.updated`.",
 		Metadata: needs(auth.ProjectWrite),
 	}, func(ctx context.Context, in *renameProjectInput) (*projectOutput, error) {
 		me, _ := auth.FromContext(ctx)
 
-		p, err := projSvc.Rename(ctx, me.AccountID, in.ID, in.Body.Name)
+		p, err := projSvc.Update(ctx, me.AccountID, in.ID, project.UpdateParams{Name: in.Body.Name, Key: in.Body.Key})
 		if err != nil {
 			return nil, projectError(err)
 		}

@@ -108,6 +108,8 @@ const liveOnly = `t.archived_at IS NULL`
 ┃      EpicID       *string       null is normal (LAM-93)
 ┃      MilestoneID  *string       null is normal (LAM-93)
 ┃      LabelIDs     []string      never nil; the ticket's labels, by id
+┃      Number       *int          its number within the project (0054)
+┃      Identifier   *string       "MMA-12": the project's key and Number
 ┣━ created by ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ┃      Create · Get · Update         one per call
 */
@@ -143,6 +145,13 @@ type Ticket struct {
 	MilestoneID *string
 	LabelIDs    []string
 
+	// Number counts up within the project and never changes; Identifier is the project's
+	// key, a hyphen and Number - what a person calls the ticket (0054). Identifier is
+	// read from the project on every read, so re-keying a project re-names its tickets.
+	// Both are nil only for a row written around Create, which is to say a test fixture.
+	Number     *int
+	Identifier *string
+
 	// Activity is set only on the Ticket a write returns: the log entries that write made
 	// (LAM-89), for the caller to announce after the commit. Reads leave it nil.
 	Activity []activity.Entry
@@ -154,7 +163,7 @@ type Ticket struct {
 func (t *Ticket) dest() []any {
 	return []any{&t.ID, &t.ProjectID, &t.Title, &t.Description,
 		&t.StatusID, &t.AssigneeID, &t.CreatedAt, &t.UpdatedAt, &t.Version, &t.UpdatedBy, &t.Position,
-		&t.EpicID, &t.MilestoneID, &t.LabelIDs}
+		&t.EpicID, &t.MilestoneID, &t.LabelIDs, &t.Number, &t.Identifier}
 }
 
 /*
@@ -245,7 +254,9 @@ const columns = `t.id::text, t.project_id::text, t.title, t.description,
                  t.status_id::text, t.assignee_account_id::text,
                  t.created_at, t.updated_at, t.version, t.updated_by::text, t.position,
                  t.epic_id::text, t.milestone_id::text,
-                 ARRAY(SELECT tl.label_id::text FROM ticket_label tl WHERE tl.ticket_id = t.id ORDER BY tl.label_id)`
+                 ARRAY(SELECT tl.label_id::text FROM ticket_label tl WHERE tl.ticket_id = t.id ORDER BY tl.label_id),
+                 t.number,
+                 (SELECT pk.key || '-' || t.number FROM project pk WHERE pk.id = t.project_id)`
 
 /*
 ┌─ ticket ────────────────────────────────────────
@@ -317,13 +328,19 @@ func (s *Service) CreateIdempotent(ctx context.Context, accountID string, p Crea
 	}
 	defer tx.Rollback(ctx)
 
+	number, err := nextNumber(ctx, tx, p.ProjectID)
+	if err != nil {
+		return Ticket{}, false, err
+	}
+
 	var t Ticket
 	err = tx.QueryRow(ctx,
-		`INSERT INTO ticket (project_id, title, description, status_id, assignee_account_id,
-		                     updated_by, created_by, idempotency_key, position, epic_id, milestone_id)
+		`INSERT INTO ticket AS t (project_id, title, description, status_id, assignee_account_id,
+		                     updated_by, created_by, idempotency_key, position, epic_id, milestone_id,
+		                     number)
 		 SELECT p.id, $2, $3, $4::uuid, $5::uuid, $6::uuid, $6::uuid, $7::text,
 		        coalesce((SELECT max(x.position) FROM ticket x WHERE x.project_id = p.id), 0) + 1024,
-		        $8::uuid, $9::uuid
+		        $8::uuid, $9::uuid, nullif($10::int, 0)
 		   FROM project p
 		   JOIN team tm ON tm.id = p.team_id
 		   JOIN workspace_member wm
@@ -335,9 +352,10 @@ func (s *Service) CreateIdempotent(ctx context.Context, accountID string, p Crea
 		 RETURNING id::text, project_id::text, title, description,
 		           status_id::text, assignee_account_id::text, created_at, updated_at,
 		           version, updated_by::text, position, epic_id::text, milestone_id::text,
-		           ARRAY[]::text[]`,
+		           ARRAY[]::text[], number,
+		           (SELECT pk.key || '-' || t.number FROM project pk WHERE pk.id = t.project_id)`,
 		p.ProjectID, p.Title, p.Description, p.StatusID, p.AssigneeID, accountID, p.IdempotencyKey,
-		p.EpicID, p.MilestoneID,
+		p.EpicID, p.MilestoneID, number,
 	).Scan(t.dest()...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Nothing was written: either the key was already used, or a precondition of

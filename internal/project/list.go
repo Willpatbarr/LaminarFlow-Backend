@@ -90,7 +90,7 @@ func (s *Service) List(ctx context.Context, accountID string, p ListParams) (Pag
 	args := append([]any{accountID}, plan.Args...)
 	args = append(args, plan.Limit+1)
 
-	query := `SELECT p.id::text, p.team_id::text, p.name, p.created_at, p.updated_at, ` +
+	query := `SELECT p.id::text, p.team_id::text, p.name, coalesce(p.key, ''), p.created_at, p.updated_at, ` +
 		strings.Join(plan.Keys, ", ") + `
 	            FROM project p
 	            JOIN team tm ON tm.id = p.team_id
@@ -115,7 +115,7 @@ func (s *Service) List(ctx context.Context, accountID string, p ListParams) (Pag
 			key = make([]*string, len(plan.Keys))
 		)
 
-		dest := []any{&pr.ID, &pr.TeamID, &pr.Name, &pr.CreatedAt, &pr.UpdatedAt}
+		dest := []any{&pr.ID, &pr.TeamID, &pr.Name, &pr.Key, &pr.CreatedAt, &pr.UpdatedAt}
 		for i := range key {
 			dest = append(dest, &key[i])
 		}

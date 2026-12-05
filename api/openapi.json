@@ -1089,6 +1089,11 @@
             "description": "Skip the board. A project with no board is legal and renders empty. Optional; omitted means false, a project with its board.",
             "type": "boolean"
           },
+          "key": {
+            "description": "The letters of the project's ticket ids: 3 to 5 capital letters, unique within the workspace. Optional; omitted means one is chosen from the name - the initials of three or more words, otherwise the first three letters - with a letter added if that is taken.",
+            "pattern": "^[A-Z]{3,5}$",
+            "type": "string"
+          },
           "name": {
             "description": "1 to 100 characters (not bytes), and not only whitespace.",
             "maxLength": 100,
@@ -3618,6 +3623,13 @@
           "id": {
             "type": "string"
           },
+          "key": {
+            "description": "The letters of the project's ticket ids: 3 to 5 capital letters, unique within the workspace. A ticket of project MMA is MMA-12. Null only for a project created before keys existed and not yet given one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name": {
             "type": "string"
           },
@@ -3629,6 +3641,7 @@
           "id",
           "team_id",
           "name",
+          "key",
           "board_id",
           "columns"
         ],
@@ -3809,6 +3822,11 @@
             ],
             "format": "uri",
             "readOnly": true,
+            "type": "string"
+          },
+          "key": {
+            "description": "A new key: 3 to 5 capital letters, unique within the workspace. Optional; omitted leaves the key as it is. Changing it changes the id of every ticket in the project - MMA-12 becomes MOB-12 - and the numbers stay.",
+            "pattern": "^[A-Z]{3,5}$",
             "type": "string"
           },
           "name": {
@@ -4596,6 +4614,13 @@
           "id": {
             "type": "string"
           },
+          "identifier": {
+            "description": "What a person calls the ticket: the project's key, a hyphen, and number - MMA-12. It follows the project's key, so it changes if the key does. Null when number is, or when the project has no key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "label_ids": {
             "description": "The ticket's labels, in id order. Never null; empty for none.",
             "items": {
@@ -4610,6 +4635,14 @@
             "description": "The ticket's milestone. Null is normal.",
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "number": {
+            "description": "The ticket's number within its project. Counts up from 1, is never reused, and never changes. Null only for a ticket written around the API.",
+            "format": "int64",
+            "type": [
+              "integer",
               "null"
             ]
           },
@@ -4655,6 +4688,8 @@
           "project_id",
           "title",
           "description",
+          "number",
+          "identifier",
           "status_id",
           "assignee_id",
           "epic_id",
@@ -4820,6 +4855,13 @@
           "id": {
             "type": "string"
           },
+          "identifier": {
+            "description": "What a person calls the ticket: the project's key, a hyphen, and number - MMA-12. It follows the project's key, so it changes if the key does. Null when number is, or when the project has no key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "label_ids": {
             "description": "The ticket's labels, in id order. Never null; empty for none.",
             "items": {
@@ -4834,6 +4876,14 @@
             "description": "The ticket's milestone. Null is normal.",
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "number": {
+            "description": "The ticket's number within its project. Counts up from 1, is never reused, and never changes. Null only for a ticket written around the API.",
+            "format": "int64",
+            "type": [
+              "integer",
               "null"
             ]
           },
@@ -4880,6 +4930,8 @@
           "project_id",
           "title",
           "description",
+          "number",
+          "identifier",
           "status_id",
           "assignee_id",
           "epic_id",
@@ -8623,7 +8675,7 @@
     },
     "/api/v1/projects": {
       "post": {
-        "description": "Seeds one board with a column per status the team has, each mapped to that status. This is the second bootstrap point: board is project-scoped, so it cannot be seeded when the team is created. A project created from a bare team gets a board with no columns.",
+        "description": "Seeds one board with a column per status the team has, each mapped to that status. This is the second bootstrap point: board is project-scoped, so it cannot be seeded when the team is created. A project created from a bare team gets a board with no columns. 409 `project_key_taken` when `key` is given and another project of the workspace has it.",
         "operationId": "create-project",
         "parameters": [
           {
@@ -8690,7 +8742,7 @@
     },
     "/api/v1/projects/list": {
       "post": {
-        "description": "Reads a page. POST rather than GET because nested and/or filters do not encode cleanly in a query string, and a per-caller ticket list is not cacheable - so a GET would buy nothing and cost expressiveness. Nothing is written.\n\nPagination is keyset: pass the previous page's `next_cursor` back as `cursor`. A cursor is only valid for the filter and sort it was minted under; changing either restarts from the first page.\n\nFilterable and sortable fields:\n\n- `created_at` (time)\n- `name` (text)\n- `team` (uuid)\n- `updated_at` (time)\n\nPage size defaults to 50 and may not exceed 200.",
+        "description": "Reads a page. POST rather than GET because nested and/or filters do not encode cleanly in a query string, and a per-caller ticket list is not cacheable - so a GET would buy nothing and cost expressiveness. Nothing is written.\n\nPagination is keyset: pass the previous page's `next_cursor` back as `cursor`. A cursor is only valid for the filter and sort it was minted under; changing either restarts from the first page.\n\nFilterable and sortable fields:\n\n- `created_at` (time)\n- `key` (text)\n- `name` (text)\n- `team` (uuid)\n- `updated_at` (time)\n\nPage size defaults to 50 and may not exceed 200.",
         "operationId": "list-projects",
         "requestBody": {
           "content": {
@@ -8766,7 +8818,7 @@
         "summary": "Fetch one project"
       },
       "put": {
-        "description": "Last write wins: a project has no version, so there is no `If-Match`. Project names are not unique. Announced as `project.updated`.",
+        "description": "Last write wins: a project has no version, so there is no `If-Match`. Project names are not unique; keys are, within the workspace, and a taken one is 409 `project_key_taken`. Announced as `project.updated`.",
         "operationId": "update-project",
         "parameters": [
           {
@@ -8811,7 +8863,7 @@
             "description": "Error"
           }
         },
-        "summary": "Rename a project"
+        "summary": "Rename a project, or change its key"
       }
     },
     "/api/v1/projects/{id}/boards": {
@@ -10396,7 +10448,7 @@
     },
     "/api/v1/tickets/list": {
       "post": {
-        "description": "Reads a page. POST rather than GET because nested and/or filters do not encode cleanly in a query string, and a per-caller ticket list is not cacheable - so a GET would buy nothing and cost expressiveness. Nothing is written.\n\nPagination is keyset: pass the previous page's `next_cursor` back as `cursor`. A cursor is only valid for the filter and sort it was minted under; changing either restarts from the first page.\n\nFilterable and sortable fields:\n\n- `assignee` (uuid)\n- `created_at` (time)\n- `description` (text)\n- `epic` (uuid)\n- `label` (uuid_set)\n- `milestone` (uuid)\n- `position` (number)\n- `project` (uuid)\n- `sprint` (uuid_set)\n- `status` (uuid)\n- `title` (text)\n- `updated_at` (time)\n- `version` (number)\n\nPage size defaults to 50 and may not exceed 200.",
+        "description": "Reads a page. POST rather than GET because nested and/or filters do not encode cleanly in a query string, and a per-caller ticket list is not cacheable - so a GET would buy nothing and cost expressiveness. Nothing is written.\n\nPagination is keyset: pass the previous page's `next_cursor` back as `cursor`. A cursor is only valid for the filter and sort it was minted under; changing either restarts from the first page.\n\nFilterable and sortable fields:\n\n- `assignee` (uuid)\n- `created_at` (time)\n- `description` (text)\n- `epic` (uuid)\n- `label` (uuid_set)\n- `milestone` (uuid)\n- `number` (number)\n- `position` (number)\n- `project` (uuid)\n- `sprint` (uuid_set)\n- `status` (uuid)\n- `title` (text)\n- `updated_at` (time)\n- `version` (number)\n\nPage size defaults to 50 and may not exceed 200.",
         "operationId": "list-tickets",
         "requestBody": {
           "content": {

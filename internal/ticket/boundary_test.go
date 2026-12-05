@@ -41,3 +41,13 @@ func TestNoTicketDocumentSQLOutsideThisPackage(t *testing.T) {
 		Tables: []string{"ticket_document"},
 	})
 }
+
+// ticket_counter (0054) is where a ticket's number comes from. Only nextNumber touches it,
+// inside the transaction that inserts the ticket; a second writer would be a second source
+// of numbers.
+func TestNoTicketCounterSQLOutsideThisPackage(t *testing.T) {
+	sqlguard.Assert(t, sqlguard.Rule{
+		Owner:  "ticket",
+		Tables: []string{"ticket_counter"},
+	})
+}
