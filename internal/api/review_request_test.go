@@ -920,3 +920,31 @@ func TestConvertingFindsTheAnchorTextInTheStoredMarkdown(t *testing.T) {
 		t.Errorf("after conversion = %+v, want the first field at 40..52", list)
 	}
 }
+
+// LBE-78. The stale rule slices the stored Markdown, which the offsets count: an edit just
+// after the reviewed words keeps the approval even with markup before them, and an edit of
+// the words themselves still sends it back.
+func TestAnEditOutsideTheWordsKeepsTheApprovalWithMarkdownBeforeThem(t *testing.T) {
+	f := newFeed(t)
+	const text = "**Bold** and _it_ start.\n\nApproved words here. Tail text."
+	doc := f.document(t, f.willC, map[string]any{"title": "Spec", "project_id": f.project.ID,
+		"body": map[string]string{"content": text}})
+	r := f.review(t, f.willC, map[string]any{"document_id": doc.ID, "region_start": 26, "region_end": 40,
+		"body": "ok?", "reviewer_ids": []string{f.sarah.AccountID}})
+	if r.AnchorText == nil || *r.AnchorText != "Approved words" {
+		t.Fatalf("anchor = %v, want Approved words", r.AnchorText)
+	}
+	if rec := f.decide(t, f.sarahC, r.ID, "approved"); rec.Code != http.StatusOK {
+		t.Fatalf("approve: %d %s", rec.Code, rec.Body)
+	}
+
+	f.putDocText(t, doc, "content", "**Bold** and _it_ start.\n\nApproved words HERE! TAIL text.")
+	if got := f.oneReview(t, r.ID); got.ReviewStatus != "approved" || got.StaleReason != nil {
+		t.Fatalf("after an edit outside the words = %+v, want still approved", got)
+	}
+
+	f.putDocText(t, doc, "content", "**Bold** and _it_ start.\n\nRejected terms HERE! TAIL text.")
+	if got := f.oneReview(t, r.ID); got.ReviewStatus != "pending" || got.StaleReason == nil {
+		t.Errorf("after rewriting the words = %+v, want pending, stale", got)
+	}
+}

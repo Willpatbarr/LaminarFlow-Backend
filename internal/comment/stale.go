@@ -102,9 +102,9 @@ func threshold(ctx context.Context, tx pgx.Tx, workspaceID string) (int, error) 
 */
 
 // StaleReviews is a document.Reaction; register it with document.Service.OnWrite. For each
-// approved review request on the document, the anchored text is the field's plain text
-// (search.FieldText of body[field_id], or of body["content"] when field_id is null) sliced
-// by region_start and region_end, before and after the write. If ChangedRunes of the two
+// approved review request on the document, the anchored text is the field's stored Markdown
+// (body[field_id], or body["content"] when field_id is null) sliced by region_start and
+// region_end, before and after the write. If ChangedRunes of the two
 // exceeds the threshold percent of the before length, the request becomes pending with
 // stale_reason set, in the write's transaction. The slice is by the stored offsets, which are
 // not shifted by edits before the region: a request whose range has drifted compares
@@ -243,8 +243,9 @@ func (s *Service) StaleReviews(ctx context.Context, tx pgx.Tx, c document.Change
 			// Re-anchored by search: the same text by construction, so nothing went stale.
 			continue
 		}
-		before := slice(search.FieldText(c.Before[a.before]), a.beforeStart, a.beforeEnd)
-		after := slice(search.FieldText(c.After[a.aft]), a.start, a.end)
+		// Sliced from the stored Markdown, which is what the offsets count (LBE-78).
+		before := slice(storedText(c.Before[a.before]), a.beforeStart, a.beforeEnd)
+		after := slice(storedText(c.After[a.aft]), a.start, a.end)
 		if !isStale(before, after, percent) {
 			continue
 		}

@@ -102,9 +102,10 @@ no approval to lose.
 
 The rule, with nothing else in it:
 
-1. The anchored text is the field's text (`search.FieldText` of `body[field_id]`, or of
-   `body["content"]` when `field_id` is null) sliced by `region_start`..`region_end` in code
-   points, taken from the body before the write and from the body after it. A field that has
+1. The anchored text is the field's stored Markdown (`body[field_id]`, or `body["content"]`
+   when `field_id` is null), the string the offsets count, sliced by
+   `region_start`..`region_end` in code points (LBE-78: it was the plain text, which the
+   offsets do not count, so any Markdown before the range shifted the slice), taken from the body before the write and from the body after it. A field that has
    shrunk below the range yields what is left of it.
 2. Changed characters = `max(len(before), len(after))` less the common prefix less the common
    suffix, in code points (the suffix is measured after the prefix, so they never overlap).
