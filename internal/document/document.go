@@ -115,6 +115,11 @@ type Change struct {
 	// Conversion is set only when the write turned a normal document into an aspect one
 	// (LAM-136), and nil otherwise. Anchors that named ContentKey must follow the text.
 	Conversion *Conversion
+
+	// Type is the document's type after the write. On a normal document every anchor is in
+	// ContentKey, so one that still names a field - the document was an aspect until this
+	// write - must follow the text back (LBE-76).
+	Type string
 }
 
 // Conversion says where a normal document's text went when it became an aspect document.
@@ -410,7 +415,7 @@ func (s *Service) WriteIdempotent(ctx context.Context, p SaveParams) (Document, 
 		}
 
 		for _, react := range s.reactions {
-			staled, err := react(ctx, tx, Change{DocumentID: d.ID, WorkspaceID: d.WorkspaceID, Before: before, After: d.Body, Conversion: conv})
+			staled, err := react(ctx, tx, Change{DocumentID: d.ID, WorkspaceID: d.WorkspaceID, Before: before, After: d.Body, Conversion: conv, Type: d.Type})
 			if err != nil {
 				return Document{}, false, err
 			}

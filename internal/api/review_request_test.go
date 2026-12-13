@@ -867,3 +867,33 @@ func TestConvertingToAnAspectAlsoMovesAPlainAnchoredComment(t *testing.T) {
 		t.Errorf("row = %v %d %d, %v", field, start, end, err)
 	}
 }
+
+// LBE-76. A document that goes aspect and back to normal anchors its review requests in its
+// content again: field_id null. The same text keeps its approval, and a rewrite of it goes
+// stale.
+func TestBackToNormalMovesReviewAnchorsBackToContent(t *testing.T) {
+	f := newFeed(t)
+	const text = "Keep this exact clause safe please, it is legal text."
+	doc := f.document(t, f.willC, map[string]any{"title": "Notes", "project_id": f.project.ID,
+		"body": map[string]string{"content": text}})
+	r := f.review(t, f.willC, map[string]any{"document_id": doc.ID, "region_start": 0, "region_end": 53,
+		"body": "ok?", "reviewer_ids": []string{f.sarah.AccountID}})
+	if rec := f.decide(t, f.sarahC, r.ID, "approved"); rec.Code != http.StatusOK {
+		t.Fatalf("approve: %d %s", rec.Code, rec.Body)
+	}
+	typeID, _ := f.aspectType(t, f.willC, "Summary")
+
+	f.makeAspect(t, doc, typeID, map[string]string{})
+	normal := documentWire{ID: doc.ID, Type: "normal"}
+	f.putDocText(t, normal, "content", text)
+
+	list := f.reviews(t, f.willC, where(cond("document_id", doc.ID), cond("review_status", "approved")))
+	if len(list) != 1 || list[0].FieldID != nil || list[0].RegionStart != 0 || list[0].RegionEnd != 53 || list[0].ReviewStatus != "approved" {
+		t.Fatalf("after aspect and back = %+v, want field_id null, 0..53, still approved", list)
+	}
+
+	f.putDocText(t, normal, "content", "Something completely different now, nothing alike at all!!")
+	if got := f.oneReview(t, r.ID); got.ReviewStatus != "pending" || got.StaleReason == nil {
+		t.Errorf("after a rewrite = %+v, want pending, stale", got)
+	}
+}

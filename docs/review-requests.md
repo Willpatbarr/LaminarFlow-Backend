@@ -132,6 +132,17 @@ approval so re-anchored stays approved, as it is the same text. A request whose 
 empty (a caret) or cannot be found is left exactly as it was: `field_id` null, offsets unchanged.
 It then matches no field, and an approved one goes back to pending as "anchored text changed".
 
+### Turning an Aspect back into a normal document (LBE-76)
+
+On a normal document every request anchors into `content`, `field_id` null. A write that leaves
+a document normal points any of its requests that still name a field (it was an aspect until this
+write) back at `content`, in the same transaction, whatever their status: the same offsets when
+`content` holds the field's text unchanged, otherwise the first place its `anchor_text` is found in
+`content`, otherwise the same offsets. An approval is then checked by the rule above, comparing the
+reviewed text in the field before the write with the text at the new offsets in `content`: the
+same text keeps its approval, a rewrite goes stale. Each re-pointed request is announced as
+`review_request.updated` (a plain comment as `comment.updated`).
+
 Approving again (or requesting changes) clears `stale_reason`. The change is announced as
 `review_request.updated` ([realtime.md](realtime.md#review-request-events-lam-113)).
 

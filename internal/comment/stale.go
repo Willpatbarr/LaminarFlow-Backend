@@ -124,8 +124,10 @@ func (s *Service) StaleReviews(ctx context.Context, tx pgx.Tx, c document.Change
 		`SELECT id::text, field_id::text, region_start, region_end, COALESCE(review_status, ''), COALESCE(anchor_text, '')
 		   FROM comment
 		  WHERE document_id = $1::uuid
-		    AND (($2 AND region_start IS NOT NULL) OR review_status = 'approved')
-		  ORDER BY created_at, id FOR UPDATE`, c.DocumentID, c.Conversion != nil)
+		    AND (($2 AND region_start IS NOT NULL)
+		         OR ($3 AND field_id IS NOT NULL AND region_start IS NOT NULL)
+		         OR review_status = 'approved')
+		  ORDER BY created_at, id FOR UPDATE`, c.DocumentID, c.Conversion != nil, c.Type == document.TypeNormal)
 	if err != nil {
 		return nil, fmt.Errorf("comment: reviews: %w", err)
 	}
@@ -138,6 +140,10 @@ func (s *Service) StaleReviews(ctx context.Context, tx pgx.Tx, c document.Change
 		approved    bool
 		anchorText  string
 		before, aft string // body keys the text was read from before and after the write
+
+		// beforeStart and beforeEnd are the offsets the text is read at before the write:
+		// start and end, unless the request was moved back into ContentKey (LBE-76).
+		beforeStart, beforeEnd int
 	}
 	var reviews []anchor
 	for rows.Next() {
@@ -159,6 +165,7 @@ func (s *Service) StaleReviews(ctx context.Context, tx pgx.Tx, c document.Change
 		if start != nil && end != nil {
 			a.start, a.end, a.hasRegion = *start, *end, true
 		}
+		a.beforeStart, a.beforeEnd = a.start, a.end
 		a.approved = status == "approved"
 		reviews = append(reviews, a)
 	}
@@ -192,6 +199,30 @@ func (s *Service) StaleReviews(ctx context.Context, tx pgx.Tx, c document.Change
 		}
 	}
 
+	// LBE-76: on a normal document a request anchors into ContentKey with field_id null. One
+	// that still names a field was anchored while the document was an aspect, and this write
+	// made it normal again (or an earlier one did, before this rule existed): it follows the
+	// text back into ContentKey, in this transaction, whatever its status.
+	if c.Type == document.TypeNormal {
+		for i := range reviews {
+			a := &reviews[i]
+			if a.fieldID == nil || !a.hasRegion {
+				continue
+			}
+			if _, ok := c.Before[a.before]; !ok {
+				a.before = document.ContentKey
+			}
+			start, end := backToContent(c, a.before, a.start, a.end, a.anchorText)
+			if _, err := tx.Exec(ctx,
+				`UPDATE comment SET field_id = NULL, region_start = $2, region_end = $3, updated_at = now()
+				  WHERE id = $1::uuid`, a.id, start, end); err != nil {
+				return nil, fmt.Errorf("comment: re-anchor review to content: %w", err)
+			}
+			a.aft, a.start, a.end = document.ContentKey, start, end
+			changed = append(changed, a.id)
+		}
+	}
+
 	var approved []anchor
 	for _, a := range reviews {
 		if a.approved && a.hasRegion {
@@ -212,7 +243,7 @@ func (s *Service) StaleReviews(ctx context.Context, tx pgx.Tx, c document.Change
 			// Re-anchored by search: the same text by construction, so nothing went stale.
 			continue
 		}
-		before := slice(search.FieldText(c.Before[a.before]), a.start, a.end)
+		before := slice(search.FieldText(c.Before[a.before]), a.beforeStart, a.beforeEnd)
 		after := slice(search.FieldText(c.After[a.aft]), a.start, a.end)
 		if !isStale(before, after, percent) {
 			continue
@@ -253,6 +284,45 @@ func reanchor(c document.Change, start, end int, anchorText string) (field strin
 	}
 
 	return "", 0, 0, false
+}
+
+// backToContent says where a request anchored in field key points once the document is normal
+// again: the same offsets when ContentKey holds the field's text unchanged, else the first
+// place its anchor_text is found in ContentKey, else the same offsets, where the stale rule
+// then compares whatever ContentKey holds there. Offsets count the stored Markdown.
+func backToContent(c document.Change, key string, start, end int, anchorText string) (int, int) {
+	content := storedText(c.After[document.ContentKey])
+	if storedText(c.Before[key]) == content || anchorText == "" {
+		return start, end
+	}
+	if i := runeIndex(content, anchorText); i >= 0 {
+		return i, i + len([]rune(anchorText))
+	}
+
+	return start, end
+}
+
+// storedText is a field value as stored: the Markdown string the offsets of a request count
+// (docs/review-requests.md), not the plain text search indexes. A value that is not a string
+// has no offsets of its own; it is read as search reads it.
+func storedText(v any) string {
+	if s, ok := v.(string); ok {
+		return s
+	}
+
+	return search.FieldText(v)
+}
+
+// runeIndex is strings.Index in code points: the offset of the first needle in hay, or -1.
+func runeIndex(hay, needle string) int {
+	h, n := []rune(hay), []rune(needle)
+	for i := 0; i+len(n) <= len(h); i++ {
+		if string(h[i:i+len(n)]) == needle {
+			return i
+		}
+	}
+
+	return -1
 }
 
 // ReviewByID reads one review request as it is now, for announcing a change made elsewhere
