@@ -128,7 +128,14 @@ const (
 	// larger is refused by the library before it is buffered.
 	maxClientFrame = 512
 
-	defaultSendQueue    = 64
+	// A queue is sized for the largest burst one ordinary write makes, not for a steady
+	// stream: deleting a status moves every ticket in it and announces each one, with its
+	// activity entry, in one tight loop - about two frames a ticket (LBE-74). At 64 a
+	// status of a few hundred tickets dropped every connection in the workspace, fast ones
+	// included. 4096 holds a 2000-ticket bulk change; the frames are shared between
+	// connections, so a queue costs its slots, not copies. A client that is truly stuck is
+	// still dropped, by the full queue or by the write timeout.
+	defaultSendQueue    = 4096
 	defaultPingInterval = 30 * time.Second
 	defaultPongTimeout  = 10 * time.Second
 	defaultWriteTimeout = 10 * time.Second
@@ -243,7 +250,7 @@ type Event struct {
 ┏━ Options ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ┃  the knobs a test turns; zero values are production's
 ┣━ attributes ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-┃      SendQueue       int              64 frames per connection
+┃      SendQueue       int              4096 frames per connection
 ┃      PingInterval    time.Duration    30s
 ┃      PongTimeout     time.Duration    10s
 ┃      WriteTimeout    time.Duration    10s
