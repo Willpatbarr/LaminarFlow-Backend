@@ -16,9 +16,11 @@ import (
 // to the table to do it, which is what makes the seam a seam.
 func TestNoAspectSQLOutsideThisPackage(t *testing.T) {
 	sqlguard.Assert(t, sqlguard.Rule{
-		Owner:   "aspect",
-		Tables:  []string{"aspect_type", "aspect_type_field"},
-		Readers: []string{"search"},
+		Owner:  "aspect",
+		Tables: []string{"aspect_type", "aspect_type_field"},
+		// internal/export reads these only to scope the caller's export to what the API lets
+		// them read (LMRBE-57); it writes nothing.
+		Readers: []string{"export", "search"},
 		// internal/document's tests build an aspect type and a field to hang a
 		// document off, and read them back to prove the id/body-key seam holds.
 		// internal/team's count the types its bootstrap seeded and delete them,

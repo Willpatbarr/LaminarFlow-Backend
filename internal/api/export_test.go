@@ -114,3 +114,81 @@ func keys(m map[string][]byte) []string {
 
 	return out
 }
+
+// LMRBE-57. The export holds only what the caller can read over the API: their own
+// workspace's rows, shared saved views and their own private ones, and their own
+// dashboard. Carol is in a second workspace (newFeed); Sarah shares Will's.
+func TestExportHoldsOnlyWhatTheCallerCanRead(t *testing.T) {
+	f := newFeed(t)
+
+	f.ticketWith(t, "Will's ticket", "")
+	mine := f.view(t, f.willC, map[string]any{"name": "will private view", "is_shared": false})
+	theirs := f.view(t, f.sarahC, map[string]any{"name": "sarah private view", "is_shared": false})
+	shared := f.view(t, f.sarahC, map[string]any{"name": "sarah shared view", "is_shared": true})
+	f.changed(t, f.willC, map[string]any{"do": "add_project", "project_id": f.project.ID, "hue": "blue", "symbol": "leaf.fill"})
+	f.changed(t, f.sarahC, map[string]any{"do": "add_project", "project_id": f.project.ID, "hue": "green", "symbol": "leaf.fill"})
+
+	team := createTeam(t, f.mux, f.carolC, f.carol.WorkspaceID, "Carol's team")
+	project := createProject(t, f.mux, f.carolC, team.ID, "Carol's project")
+	rec := call(t, f.mux, http.MethodPost, V1+"/tickets", map[string]any{"project_id": project.ID, "title": "Carol's ticket"}, f.carolC)
+	if rec.Code != http.StatusOK && rec.Code != http.StatusCreated {
+		t.Fatalf("carol's ticket: %d %s", rec.Code, rec.Body)
+	}
+	carolDoc := f.document(t, f.carolC, map[string]any{"title": "Carol's notes", "project_id": project.ID, "body": map[string]any{"content": "carol body"}})
+	f.changed(t, f.carolC, map[string]any{"do": "add_project", "project_id": project.ID, "hue": "blue", "symbol": "leaf.fill"})
+
+	exportAs := func(cookie string) (map[string][]byte, string) {
+		t.Helper()
+		rec := call(t, f.mux, http.MethodPost, V1+"/export", nil, cookie)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("export: %d %.300s", rec.Code, rec.Body)
+		}
+		files := zipFiles(t, rec.Body.Bytes())
+		all := ""
+		for _, b := range files {
+			all += string(b)
+		}
+		return files, all
+	}
+
+	files, all := exportAs(f.willC)
+	for _, want := range []string{"Will's ticket", mine.ID, shared.ID, "sarah@example.com", f.will.AccountID} {
+		if !strings.Contains(all, want) {
+			t.Errorf("will's export is missing %q", want)
+		}
+	}
+	for _, leak := range []string{theirs.ID, "sarah private view", "Carol's team", "Carol's project", "Carol's ticket", "Carol's notes", "carol body", "carol@example.com", f.carol.WorkspaceID, carolDoc.ID} {
+		if strings.Contains(all, leak) {
+			t.Errorf("will's export holds %q", leak)
+		}
+	}
+	if files["documents/"+carolDoc.ID+".md"] != nil {
+		t.Errorf("will's export holds carol's document file")
+	}
+	var dashboards []struct {
+		AccountID string `json:"account_id"`
+	}
+	if err := json.Unmarshal(files["dashboards.json"], &dashboards); err != nil {
+		t.Fatalf("dashboards.json: %v", err)
+	}
+	if len(dashboards) == 0 {
+		t.Errorf("will's own dashboard is not in his export")
+	}
+	for _, d := range dashboards {
+		if d.AccountID != f.will.AccountID {
+			t.Errorf("will's export holds the dashboard of %s", d.AccountID)
+		}
+	}
+
+	_, all = exportAs(f.carolC)
+	for _, want := range []string{"Carol's ticket", "carol body", "Carol's team"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("carol's export is missing %q", want)
+		}
+	}
+	for _, leak := range []string{"Will's ticket", "Platform", shared.ID, mine.ID, "will@example.com", f.will.WorkspaceID} {
+		if strings.Contains(all, leak) {
+			t.Errorf("carol's export holds %q", leak)
+		}
+	}
+}

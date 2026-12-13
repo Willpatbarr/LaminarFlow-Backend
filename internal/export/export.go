@@ -1,4 +1,4 @@
-// Package export writes the whole workspace as a zip of plain files: one JSON file per
+// Package export writes the caller's workspace as a zip of plain files: one JSON file per
 // table and one Markdown file per document. It is the "take your data and leave" format
 // (Master Spec §10, §14), for people and scripts; it is not a backup. A backup is
 // scripts/backup.sh, which captures the database and the attachment bytes exactly.
@@ -42,6 +42,63 @@ var dropColumns = map[string][]string{
 	"document": {"body"}, // written to documents/<id>.md instead
 }
 
+// Scoping (LMRBE-57). The endpoint's export holds only what its caller can read over the
+// API: the rows of the workspaces the caller is a member of, private saved views only if
+// they are the caller's own, and the caller's own dashboard. Each table has a rule below,
+// a WHERE clause over the row `t` with $2 as the caller's account id. A table with no rule
+// is refused rather than copied whole, so a new table cannot leak by default: give it a
+// rule here when it is added. The operator's cmd/export (WriteAll) takes no caller and
+// copies every row of every workspace, as before.
+const (
+	inWorkspaces = `(SELECT wm.workspace_id FROM workspace_member wm WHERE wm.account_id = $2::uuid)`
+	inTeams      = `(SELECT tm.id FROM team tm WHERE tm.workspace_id IN ` + inWorkspaces + `)`
+	inProjects   = `(SELECT p.id FROM project p WHERE p.team_id IN ` + inTeams + `)`
+	inTickets    = `(SELECT tk.id FROM ticket tk WHERE tk.project_id IN ` + inProjects + `)`
+	inDocuments  = `(SELECT d.id FROM document d WHERE d.workspace_id IN ` + inWorkspaces + `)`
+	inComments   = `(SELECT c.id FROM comment c WHERE c.ticket_id IN ` + inTickets + ` OR c.document_id IN ` + inDocuments + `)`
+
+	byTeam          = `t.team_id IN ` + inTeams
+	byProject       = `t.project_id IN ` + inProjects
+	byTicket        = `t.ticket_id IN ` + inTickets
+	byTicketOrDoc   = `(t.ticket_id IN ` + inTickets + ` OR t.document_id IN ` + inDocuments + `)`
+	byCallerAccount = `t.account_id = $2::uuid`
+)
+
+var scopeRules = map[string]string{
+	"account":              `t.id IN (SELECT m.account_id FROM workspace_member m WHERE m.workspace_id IN ` + inWorkspaces + `)`,
+	"activity":             byTicketOrDoc,
+	"aspect_type":          byTeam,
+	"aspect_type_field":    `t.aspect_type_id IN (SELECT a.id FROM aspect_type a WHERE a.team_id IN ` + inTeams + `)`,
+	"attachment":           byTicketOrDoc,
+	"board":                byTeam,
+	"board_column":         byTeam,
+	"board_column_status":  byTeam,
+	"comment":              byTicketOrDoc,
+	"comment_reviewer":     `t.comment_id IN ` + inComments,
+	"dashboard":            byCallerAccount,
+	"document":             `t.workspace_id IN ` + inWorkspaces,
+	"document_folder":      byProject,
+	"epic":                 byProject,
+	"idempotency_key":      byCallerAccount,
+	"label":                byTeam,
+	"milestone":            byProject,
+	"project":              byTeam,
+	"saved_view":           byTeam + ` AND (t.is_shared OR t.owner_account_id = $2::uuid)`,
+	"search_index_version": `$2::uuid IS NOT NULL`, // one number, no workspace data; every rule names $2
+	"setting":              `(t.workspace_id IN ` + inWorkspaces + ` OR t.team_id IN ` + inTeams + `)`,
+	"sprint":               byProject,
+	"status":               byTeam,
+	"team":                 `t.workspace_id IN ` + inWorkspaces,
+	"team_member":          byTeam,
+	"ticket":               byProject,
+	"ticket_counter":       byProject,
+	"ticket_document":      byTicket,
+	"ticket_label":         byTicket,
+	"ticket_sprint":        byTicket,
+	"workspace":            `t.id IN ` + inWorkspaces,
+	"workspace_member":     `t.workspace_id IN ` + inWorkspaces,
+}
+
 // Manifest describes one export. It is the first thing to read and is written last, so
 // its counts are of what the zip actually holds.
 type Manifest struct {
@@ -63,9 +120,24 @@ func NewService(pool *pgxpool.Pool, docs *document.Service, aspects *aspect.Serv
 	return &Service{pool: pool, docs: docs, aspects: aspects}
 }
 
-// Write streams the zip to w. A failure part-way leaves a truncated zip, so a caller that
-// can still report an error (the HTTP handler) writes to a buffer first.
-func (s *Service) Write(ctx context.Context, w io.Writer) (Manifest, error) {
+// Write streams the zip of what accountID can read to w. A failure part-way leaves a
+// truncated zip, so a caller that can still report an error (the HTTP handler) writes to
+// a buffer first.
+func (s *Service) Write(ctx context.Context, w io.Writer, accountID string) (Manifest, error) {
+	if accountID == "" {
+		return Manifest{}, fmt.Errorf("export: no caller")
+	}
+
+	return s.write(ctx, w, accountID)
+}
+
+// WriteAll streams every row of every workspace to w. It is for the operator's
+// cmd/export, which already holds the database; never for a request.
+func (s *Service) WriteAll(ctx context.Context, w io.Writer) (Manifest, error) {
+	return s.write(ctx, w, "")
+}
+
+func (s *Service) write(ctx context.Context, w io.Writer, accountID string) (Manifest, error) {
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return Manifest{}, fmt.Errorf("export: begin: %w", err)
@@ -99,7 +171,16 @@ func (s *Service) Write(ctx context.Context, w io.Writer) (Manifest, error) {
 	}
 
 	for _, t := range tables {
-		raw, n, err := dumpTable(ctx, tx, t)
+		where := "true"
+		if accountID != "" {
+			rule, ok := scopeRules[t]
+			if !ok {
+				return Manifest{}, fmt.Errorf("export: table %s has no scope rule", t)
+			}
+			where = rule
+		}
+
+		raw, n, err := dumpTable(ctx, tx, t, where, accountID)
 		if err != nil {
 			return Manifest{}, err
 		}
@@ -115,7 +196,7 @@ func (s *Service) Write(ctx context.Context, w io.Writer) (Manifest, error) {
 		m.Files[name] = n
 	}
 
-	docs, err := s.docs.Export(ctx, tx)
+	docs, err := s.docs.Export(ctx, tx, accountID)
 	if err != nil {
 		return Manifest{}, err
 	}
@@ -166,13 +247,19 @@ func tableNames(ctx context.Context, tx pgx.Tx) ([]string, error) {
 	return out, rows.Err()
 }
 
-// dumpTable returns the table as a JSON array, ordered by each row's own text so the
-// output is the same twice, and the row count. The table name comes from the catalogue
-// and is quoted as an identifier regardless.
-func dumpTable(ctx context.Context, tx pgx.Tx, table string) ([]byte, int, error) {
+// dumpTable returns the table's rows that match where as a JSON array, ordered by each
+// row's own text so the output is the same twice, and the row count. The table name comes
+// from the catalogue and is quoted as an identifier regardless; where is one of the
+// constant rules above, never request text, and its $2 is accountID.
+func dumpTable(ctx context.Context, tx pgx.Tx, table, where, accountID string) ([]byte, int, error) {
 	drop := dropColumns[table]
 	if drop == nil {
 		drop = []string{}
+	}
+
+	args := []any{drop}
+	if accountID != "" {
+		args = append(args, accountID)
 	}
 
 	var (
@@ -180,7 +267,7 @@ func dumpTable(ctx context.Context, tx pgx.Tx, table string) ([]byte, int, error
 		n   int
 	)
 	err := tx.QueryRow(ctx, `SELECT coalesce(jsonb_agg(to_jsonb(t) - $1::text[] ORDER BY t::text), '[]'::jsonb)::text, count(*)
-		FROM `+pgx.Identifier{table}.Sanitize()+` t`, drop).Scan(&raw, &n)
+		FROM `+pgx.Identifier{table}.Sanitize()+` t WHERE `+where, args...).Scan(&raw, &n)
 	if err != nil {
 		return nil, 0, fmt.Errorf("export: read %s: %w", table, err)
 	}

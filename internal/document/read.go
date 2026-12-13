@@ -267,12 +267,15 @@ func (s *Service) CountFieldUsage(ctx context.Context, accountID, aspectTypeID, 
 	return n, nil
 }
 
-// Export returns every document in the database, archived ones included, read inside the
-// caller's transaction so a whole export sees one moment. It is not scoped to an account:
-// it is for cmd/export and the session-only export endpoint, which take the whole
-// (single-workspace, ADR 4) database. Ordered by id so the output is stable.
-func (s *Service) Export(ctx context.Context, tx pgx.Tx) ([]Document, error) {
-	rows, err := tx.Query(ctx, `SELECT `+columns+` FROM document d ORDER BY d.id`)
+// Export returns the documents an export holds, archived ones included, read inside the
+// caller's transaction so a whole export sees one moment. With an account it is the
+// documents of that account's workspaces, what the API lets it read (LMRBE-57); with ""
+// it is every document, for the operator's cmd/export only. Ordered by id so the output
+// is stable.
+func (s *Service) Export(ctx context.Context, tx pgx.Tx, accountID string) ([]Document, error) {
+	rows, err := tx.Query(ctx, `SELECT `+columns+` FROM document d
+		  WHERE ($1::uuid IS NULL OR `+fmt.Sprintf(memberOf, "$1")+`)
+		  ORDER BY d.id`, nilIfEmpty(accountID))
 	if err != nil {
 		return nil, fmt.Errorf("document: export: %w", err)
 	}

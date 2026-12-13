@@ -1,5 +1,6 @@
 // Command export writes the whole workspace as a zip: one JSON file per table and one
-// Markdown file per document. It produces the same zip as POST /api/v1/export.
+// Markdown file per document. It produces the same zip as POST /api/v1/export, but of every
+// workspace in the database rather than only what one account can read.
 //
 //	export [-o file.zip]     default laminarflow-export-<UTC timestamp>.zip in the current directory
 //	export -o -              write the zip to stdout
@@ -60,7 +61,7 @@ func main() {
 		w = tmp
 	}
 
-	m, err := export.NewService(pool, document.NewService(pool), aspect.NewService(pool)).Write(ctx, w)
+	m, err := export.NewService(pool, document.NewService(pool), aspect.NewService(pool)).WriteAll(ctx, w)
 	if err != nil {
 		log.Fatalf("export: %v", err)
 	}

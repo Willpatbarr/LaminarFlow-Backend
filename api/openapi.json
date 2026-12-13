@@ -8456,7 +8456,7 @@
     },
     "/api/v1/export": {
       "post": {
-        "description": "Session only: a token caller gets 403 `insufficient_scope` (token export waits for an `export:read` permission). `application/zip` holding one JSON file per table (`tickets.json`, `documents.json` without bodies, `teams.json`, `projects.json`, `settings.json`, `aspect_types.json`, and so on), `documents/\u003cid\u003e.md` with each document's body as Markdown (aspect documents get one section per field, headed by the field's label), and `manifest.json` with the schema version, time and row counts. Archived records are included. Passwords, API tokens and sessions are not. Attachment records are in `attachments.json`; the file bytes are not in the zip (use `scripts/backup.sh`). All of it is read in one transaction, so the files agree with each other. This is an export for people and scripts, not a backup.",
+        "description": "Session only: a token caller gets 403 `insufficient_scope` (token export waits for an `export:read` permission). `application/zip` holding one JSON file per table (`tickets.json`, `documents.json` without bodies, `teams.json`, `projects.json`, `settings.json`, `aspect_types.json`, and so on), `documents/\u003cid\u003e.md` with each document's body as Markdown (aspect documents get one section per field, headed by the field's label), and `manifest.json` with the schema version, time and row counts. It holds only what the caller can read over the API: the rows of the caller's workspaces, shared saved views and the caller's own private ones, and the caller's own dashboard. Archived records are included. Passwords, API tokens and sessions are not. Attachment records are in `attachments.json`; the file bytes are not in the zip (use `scripts/backup.sh`). All of it is read in one transaction, so the files agree with each other. This is an export for people and scripts, not a backup.",
         "operationId": "export-data",
         "responses": {
           "200": {
@@ -8490,7 +8490,7 @@
             "description": "Error"
           }
         },
-        "summary": "Export everything as a zip"
+        "summary": "Export what you can read as a zip"
       }
     },
     "/api/v1/labels": {

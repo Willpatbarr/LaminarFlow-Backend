@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/auth"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/dashboard"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/export"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/idempotency"
@@ -44,10 +45,11 @@ func registerExport(api huma.API, svc *export.Service) {
 		OperationID: "export-data",
 		Method:      http.MethodPost,
 		Path:        V1 + "/export",
-		Summary:     "Export everything as a zip",
+		Summary:     "Export what you can read as a zip",
 		Description: "Session only: a token caller gets 403 `insufficient_scope` (token export waits for an `export:read` permission). " +
 			"`application/zip` holding one JSON file per table (`tickets.json`, `documents.json` without bodies, `teams.json`, `projects.json`, `settings.json`, `aspect_types.json`, and so on), " +
 			"`documents/<id>.md` with each document's body as Markdown (aspect documents get one section per field, headed by the field's label), and `manifest.json` with the schema version, time and row counts. " +
+			"It holds only what the caller can read over the API: the rows of the caller's workspaces, shared saved views and the caller's own private ones, and the caller's own dashboard. " +
 			"Archived records are included. Passwords, API tokens and sessions are not. Attachment records are in `attachments.json`; the file bytes are not in the zip (use `scripts/backup.sh`). " +
 			"All of it is read in one transaction, so the files agree with each other. This is an export for people and scripts, not a backup.",
 		Metadata: map[string]any{RequireAuth: true, RequireSession: true},
@@ -63,8 +65,14 @@ func registerExport(api huma.API, svc *export.Service) {
 
 		// Built in memory first so a failure is a clean 500, not a truncated 200. A
 		// single-user workspace's text is small; attachments are not in it.
+		// Only what the caller can read over the API goes in (LMRBE-57).
+		me, ok := auth.FromContext(ctx)
+		if !ok {
+			return nil, NewError(http.StatusUnauthorized, defaultCode(http.StatusUnauthorized), "not signed in")
+		}
+
 		var buf bytes.Buffer
-		m, err := svc.Write(ctx, &buf)
+		m, err := svc.Write(ctx, &buf, me.AccountID)
 		if err != nil {
 			return nil, err
 		}

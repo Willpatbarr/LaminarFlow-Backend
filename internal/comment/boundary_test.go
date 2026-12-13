@@ -15,9 +15,11 @@ import (
 // rebuild reads them all). Reads are grantable; writes are not.
 func TestNoCommentSQLOutsideThisPackage(t *testing.T) {
 	sqlguard.Assert(t, sqlguard.Rule{
-		Owner:   "comment",
-		Tables:  []string{"comment", "comment_reviewer"},
-		Readers: []string{"search"},
+		Owner:  "comment",
+		Tables: []string{"comment", "comment_reviewer"},
+		// internal/export reads these only to scope the caller's export to what the API lets
+		// them read (LMRBE-57); it writes nothing.
+		Readers: []string{"export", "search"},
 		// Setup rows in other packages' tests: the schema tests (0017, 0018) in
 		// internal/document and internal/migrate, search's rebuild tests, and the API tests
 		// that hang a comment off a ticket or a document. Production code there is still guarded.
