@@ -89,3 +89,6 @@ account delete) are all reachable by a token, so the API is a superset of the UI
    boards, sprints, epics, labels, saved views, attachments, search and activity all use
    `ticket:read` / `ticket:write`. There is no `document:*` scope; a token that may edit tickets
    may edit documents.
+7. **The dashboard is changed by small edits, not replaced** (`POST /dashboard/changes`): the app
+   and an agent edit it at the same time, and a whole layout sent back would undo the other's
+   change. There is no REST undo; the MCP tool `undo_dashboard` has it. Scopes are `ticket:*`.

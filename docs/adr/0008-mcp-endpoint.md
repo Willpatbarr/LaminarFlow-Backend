@@ -77,3 +77,11 @@ feed does) and `create_project` (`team_id`, `name`) were added by LAM-199; they 
   next to the tool, and the integration tests pin which scopes see which tools.
 * Because the server is stateless, `listChanged` notifications are never delivered; the tool
   set is fixed per build.
+
+## Later: the dashboard
+
+The dashboard tools (`get_dashboard`, `save_dashboard_project`, `save_dashboard_piece`, their
+`remove_` forms and `undo_dashboard`) differ from the rest in one way: they answer with what the
+person sees (names, counts, the first tickets of a list) rather than the REST body, which holds only
+ids. They change the dashboard of the account the token belongs to. `list_milestones`, `list_epics`,
+`list_document_folders` and `list_views` came with them, because a piece has to be pointed at one.

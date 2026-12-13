@@ -40,9 +40,10 @@ import (
 //
 // Ids are UUIDs. Bodies - descriptions, comments, documents - are Markdown (ADR 0006).
 
-const mcpInstructions = "LaminarFlow tickets, comments and documents. Every id is a UUID; get them from " +
+const mcpInstructions = "LaminarFlow tickets, comments, documents and the person's dashboard. Every id is a UUID; get them from " +
 	"list_teams, list_projects, list_statuses, list_sprints, list_labels, list_members, list_tickets or search. " +
-	"Descriptions, comments and document bodies are Markdown. A tool that fails returns isError with a JSON " +
+	"Descriptions, comments and document bodies are Markdown. The dashboard is the page the LaminarFlow app opens on: " +
+	"one box per project, each holding a few pieces the person chose. Start with get_dashboard, and change it only as asked. A tool that fails returns isError with a JSON " +
 	"object whose `code` is stable (for example insufficient_scope, ticket_not_found, ticket_conflict)."
 
 // pageArgs is the paging every list tool shares.
@@ -192,6 +193,7 @@ func newMCPServer(d *mcpDeps) (*mcp.Server, map[string]auth.Permission) {
 
 	registerMCPReads(s, perms, d)
 	registerMCPWrites(s, perms, d)
+	registerMCPDashboard(s, perms, d)
 
 	return s, perms
 }

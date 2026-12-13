@@ -11,6 +11,7 @@ import (
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/auth"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/board"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/comment"
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/dashboard"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/document"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/epic"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/export"
@@ -63,18 +64,22 @@ func NewMux(pool *pgxpool.Pool, bundle fs.FS, hub *realtime.Hub, opts ...MuxOpti
 	ticketSvc, teamSvc, projectSvc := ticket.NewService(pool), team.NewService(pool), project.NewService(pool)
 	sprintSvc, labelSvc := sprint.NewService(pool), label.NewService(pool)
 	commentSvc, searchSvc := comment.NewService(pool, aspectSvc), search.NewService(pool)
+	epicSvc, milestoneSvc := epic.NewService(pool), milestone.NewService(pool)
+	savedViewSvc, dashboardSvc := savedview.NewService(pool), dashboard.NewService(pool)
 	NewHumaAPI(mux, authSvc, ticketSvc, aspectSvc, setting.NewService(pool),
 		teamSvc, projectSvc, accountSvc, board.NewService(pool),
-		epic.NewService(pool), sprintSvc, milestone.NewService(pool), labelSvc, documentSvc,
-		savedview.NewService(pool), searchSvc, commentSvc, activity.NewService(pool), attachmentService(pool, mc), hub,
+		epicSvc, sprintSvc, milestoneSvc, labelSvc, documentSvc,
+		savedViewSvc, searchSvc, commentSvc, activity.NewService(pool), attachmentService(pool, mc), hub,
 		WithExport(export.NewService(pool, documentSvc, aspectSvc)),
-		WithIdempotency(idempotency.NewStore(pool)))
+		WithIdempotency(idempotency.NewStore(pool)),
+		WithDashboards(dashboardSvc))
 
 	// The MCP tools call the same service instances, and publish through the same feed, as the
 	// handlers above (LAM-197).
 	mcpTools := &mcpDeps{
 		tickets: ticketSvc, accounts: accountSvc, teams: teamSvc, projects: projectSvc, sprints: sprintSvc,
 		labels: labelSvc, documents: documentSvc, comments: commentSvc, search: searchSvc,
+		epics: epicSvc, milestones: milestoneSvc, views: savedViewSvc, dashboards: dashboardSvc,
 		feed: ticketFeed{hub: hub, projects: projectSvc},
 	}
 
