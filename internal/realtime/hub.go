@@ -266,7 +266,8 @@ type Options struct {
 ┃      ctx      context.Context        cancelled by Close
 ┃      wg       sync.WaitGroup         one per Serve in flight
 ┣━ methods ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-┃      Serve(w, r, workspaceID, accountID, allow)    →  error
+┃      Serve(w, r, workspaceID, accountID, credentialID, allow)    →  error
+┃      EndAccount(accountID, reason) · EndCredential(credentialID, reason)
 ┃      Publish(workspaceID, Event)
 ┃      PublishTo(workspaceID, accountID, Event)
 ┃      Connections(workspaceID)    →  int
@@ -320,6 +321,16 @@ type conn struct {
 	account   string
 	send      chan []byte
 
+	// credential is the session or token id the connection was opened with, so ending
+	// that one credential ends this connection (LMFS-68).
+	credential string
+
+	// ended is closed, once, when the credential stops being valid; reason goes in the
+	// close frame.
+	ended   chan struct{}
+	reason  string
+	endOnce sync.Once
+
 	// allow says whether this client may be sent an event of a type; nil means all.
 	// LAM-129: the caller supplies it, so this package still knows nothing about scopes.
 	allow func(eventType string) bool
@@ -338,6 +349,7 @@ type conn struct {
 │      r              *http.Request
 │      workspaceID    string      resolved by the caller, once
 │      accountID      string      whose connection it is, for PublishTo
+│      credentialID   string      the session or token id, for EndCredential
 │      allow          func(eventType string) bool    nil: every event (LAM-129)
 ├─ out ───────────────────────────────────────────
 │      error          ErrClosed · the library's refusal · nil on a clean end
@@ -352,7 +364,7 @@ type conn struct {
 //
 // A hijacked connection is invisible to http.Server.Shutdown, which is why Close exists
 // and why main calls it first.
-func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, workspaceID, accountID string, allow func(eventType string) bool) error {
+func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, workspaceID, accountID, credentialID string, allow func(eventType string) bool) error {
 	// Counted from the first line, not from registration, so Close cannot return
 	// while a Serve is still between Accept and the registry.
 	if !h.enter() {
@@ -397,7 +409,8 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, workspaceID, account
 		<-readerDone
 	}()
 
-	c := &conn{workspace: workspaceID, account: accountID, allow: allow, send: make(chan []byte, h.opts.SendQueue), cancel: cancel}
+	c := &conn{workspace: workspaceID, account: accountID, credential: credentialID, allow: allow,
+		send: make(chan []byte, h.opts.SendQueue), ended: make(chan struct{}), cancel: cancel}
 
 	// The hello is queued before the connection is registered, so it is always the
 	// first frame and no event can overtake it.
@@ -418,6 +431,10 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, workspaceID, account
 
 		case <-h.ctx.Done():
 			ws.Close(websocket.StatusGoingAway, "server shutting down")
+			return nil
+
+		case <-c.ended:
+			ws.Close(StatusCredentialEnded, c.reason)
 			return nil
 
 		case msg := <-c.send:
@@ -552,6 +569,54 @@ func (h *Hub) drop(c *conn) {
 		h.remove(c)
 		c.cancel()
 	})
+}
+
+// EndAccount closes every open connection of the account, on every device and in every
+// workspace, with StatusCredentialEnded and reason. For a deleted account (LMFS-68): its
+// credentials are gone, and a socket opened with one must not keep receiving the
+// workspace's changes. Nil-safe, for a server built without a hub.
+func (h *Hub) EndAccount(accountID, reason string) {
+	h.end(reason, func(c *conn) bool { return c.account == accountID })
+}
+
+// EndCredential closes the connections opened with one session or token id (both are
+// uuids, unique across the two tables in practice): a sign-out ends that browser's socket
+// and no other.
+func (h *Hub) EndCredential(credentialID, reason string) {
+	if credentialID == "" {
+		return
+	}
+	h.end(reason, func(c *conn) bool { return c.credential == credentialID })
+}
+
+// end takes the matching connections out of the fan-out at once, so nothing more is
+// published to them, and tells each one's own goroutine to send the close frame.
+func (h *Hub) end(reason string, match func(*conn) bool) {
+	if h == nil {
+		return
+	}
+
+	h.mu.Lock()
+	var hit []*conn
+	for ws, set := range h.conns {
+		for c := range set {
+			if match(c) {
+				hit = append(hit, c)
+				delete(set, c)
+			}
+		}
+		if len(set) == 0 {
+			delete(h.conns, ws)
+		}
+	}
+	h.mu.Unlock()
+
+	for _, c := range hit {
+		c.endOnce.Do(func() {
+			c.reason = reason
+			close(c.ended)
+		})
+	}
 }
 
 // Connections is how many sockets are open in a workspace. For tests and for logs.

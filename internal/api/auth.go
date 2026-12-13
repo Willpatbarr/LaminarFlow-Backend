@@ -25,6 +25,7 @@ import (
 
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/account"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/auth"
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/realtime"
 	"github.com/danielgtaylor/huma/v2"
 )
 
@@ -139,7 +140,7 @@ type loginOutput struct {
 │      →  POST /api/v1/auth/register, /login, /logout, GET /me
 */
 
-func registerAuth(api huma.API, svc *auth.Service, accounts *account.Service) {
+func registerAuth(api huma.API, svc *auth.Service, accounts *account.Service, hub *realtime.Hub) {
 	huma.Register(api, huma.Operation{
 		OperationID:   "register",
 		Method:        http.MethodPost,
@@ -243,9 +244,13 @@ func registerAuth(api huma.API, svc *auth.Service, accounts *account.Service) {
 	}, func(ctx context.Context, in *logoutInput) (*logoutOutput, error) {
 		// Deletes the row, which is the whole reason sessions are a table: a
 		// cleared cookie only forgets the credential, it does not revoke it.
-		if err := svc.LogOut(ctx, in.Session); err != nil {
+		ended, err := svc.LogOut(ctx, in.Session)
+		if err != nil {
 			return nil, err
 		}
+		// The change-feed sockets opened with this session close too (LMFS-68). The id
+		// is the row the delete returned, so a dead cookie ends nothing.
+		hub.EndCredential(ended, realtime.ReasonSignedOut)
 
 		// Deliberately not RequireAuth. Logging out with a dead cookie should
 		// clear the browser's copy and report success, not 401 - a caller

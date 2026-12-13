@@ -60,8 +60,8 @@ all (the `hello` is always sent). The mapping is one table, `eventPermission` in
 There is no `document:*` or `board:*` scope: those resources use `ticket:read` over REST
 too ([api-parity.md](api-parity.md) finding 6). A new event type must be given its read
 permission; an unmapped type is delivered to no token (fail closed). The scopes are
-those the token holds when the connection is made; revoking a token does not close an open
-socket (see Lifetime above and ADR 0005).
+those the token holds when the connection is made. Revoking the token closes its open
+sockets (see Lifetime).
 
 **A token with none of the needed scopes is refused**, `403 insufficient_scope`, before the
 upgrade, rather than accepted and left silent: a socket that can only ever deliver `hello`
@@ -139,7 +139,14 @@ says nothing.
 * A connection whose client reads too slowly — 64 frames queued, or a write stalled for 10
   seconds — is **closed by the server** (abnormal closure, no close frame). Reconnect and list.
 * On server shutdown every connection receives a close frame with status 1001 (going away).
-* A client that sees any close or error: reconnect with backoff, wait for `hello`, list.
+* When the credential a connection was opened with ends, the connection receives a close frame
+  with status **4401** and a reason (LMFS-68): `account_deleted` (`DELETE /accounts/me`, every
+  socket of the account on every device), `signed_out` (`POST /auth/logout`, the sockets of that
+  one session) or `token_revoked` (`DELETE /auth/tokens/{id}`, the sockets of that token). Do not
+  reconnect with the same credential: the handshake answers `401`. Show sign-in instead. A
+  session that simply expires, or a change of membership, is still noticed only at the next
+  connect.
+* A client that sees any other close or error: reconnect with backoff, wait for `hello`, list.
 
 ## Status events (LAM-83)
 

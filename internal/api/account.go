@@ -18,6 +18,7 @@ import (
 
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/account"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/auth"
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/realtime"
 
 	"github.com/danielgtaylor/huma/v2"
 )
@@ -62,7 +63,7 @@ func accountError(err error) error {
 │      →  DELETE /api/v1/accounts/me
 */
 
-func registerAccounts(api huma.API, svc *account.Service) {
+func registerAccounts(api huma.API, svc *account.Service, hub *realtime.Hub) {
 	huma.Register(api, huma.Operation{
 		OperationID: "delete-account",
 		Method:      http.MethodDelete,
@@ -88,6 +89,8 @@ func registerAccounts(api huma.API, svc *account.Service) {
 		if err != nil {
 			return nil, accountError(err)
 		}
+		// Its open change-feed sockets close with it, on every device (LMFS-68).
+		hub.EndAccount(me.AccountID, realtime.ReasonAccountDeleted)
 
 		out := &deleteAccountOutput{SetCookie: *auth.SessionCookie("", time.Time{})}
 		out.Body.PrivateViewsDeleted = removal.PrivateViewsDeleted

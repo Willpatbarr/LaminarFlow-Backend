@@ -114,15 +114,15 @@ func NewHumaAPI(mux *http.ServeMux, authSvc *auth.Service, ticketSvc *ticket.Ser
 	}
 	// After authentication, so a caller without a credential still gets its 401 (LMRBE-66).
 	api.UseMiddleware(rejectNullCharacters(api))
-	registerAuth(api, authSvc, accountSvc)
-	registerAPITokens(api, authSvc)
+	registerAuth(api, authSvc, accountSvc, hub)
+	registerAPITokens(api, authSvc, hub)
 	registerTickets(api, ticketSvc, accountSvc, ticketFeed{hub: hub, projects: projSvc})
 	registerAspectTypes(api, aspectSvc, documentSvc, ao.idem)
 	registerSettings(api, settingSvc)
 	registerBootstrap(api, teamSvc, projSvc, ticketFeed{hub: hub, projects: projSvc}, ao.idem)
 	registerProjectDelete(api, projSvc, documentSvc, attachmentSvc, ticketFeed{hub: hub, projects: projSvc})
 	registerStatuses(api, teamSvc, boardSvc, ticketFeed{hub: hub, projects: projSvc}, ao.idem)
-	registerAccounts(api, accountSvc)
+	registerAccounts(api, accountSvc, hub)
 	registerMembers(api, accountSvc)
 	registerBoards(api, boardSvc, ticketFeed{hub: hub, projects: projSvc}, ao.idem)
 	registerEpics(api, epicSvc, ticketFeed{hub: hub, projects: projSvc}, ao.idem)
