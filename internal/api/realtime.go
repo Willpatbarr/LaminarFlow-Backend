@@ -214,8 +214,10 @@ func rawRoutes(authSvc *auth.Service, accounts *account.Service, hub *realtime.H
 // path that matters: it travels because the page and the API share an origin.
 //
 // The workspace is resolved here, once. It is `me`'s answer - account.Profile - so a
-// connection watches exactly the workspace the client was told it is in. A session that
-// ends, or a membership that changes, is not noticed until the next connect (ADR 0005).
+// connection watches exactly the workspace the client was told it is in. A deleted account,
+// a signed-out session or a revoked token closes its sockets with code 4401 (LMFS-68); a
+// session that expires, or a membership that changes, is not noticed until the next
+// connect (ADR 0005).
 func feedHandler(authSvc *auth.Service, accounts *account.Service, hub *realtime.Hub) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !sameOrigin(r) {
@@ -255,7 +257,14 @@ func feedHandler(authSvc *auth.Service, accounts *account.Service, hub *realtime
 			return
 		}
 
-		switch err := hub.Serve(w, r, profile.WorkspaceID, id.AccountID, feedFilter(id)); {
+		// The credential is kept with the socket so ending it (sign-out, token revoke,
+		// account delete) closes the socket too (LMFS-68).
+		credential := id.SessionID
+		if credential == "" {
+			credential = id.TokenID
+		}
+
+		switch err := hub.Serve(w, r, profile.WorkspaceID, id.AccountID, credential, feedFilter(id)); {
 		case err == nil:
 		case errors.Is(err, realtime.ErrClosed):
 			writeError(w, NewError(http.StatusServiceUnavailable, defaultCode(http.StatusServiceUnavailable),

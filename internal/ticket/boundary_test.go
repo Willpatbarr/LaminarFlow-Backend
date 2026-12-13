@@ -20,7 +20,9 @@ func TestNoTicketSQLOutsideThisPackage(t *testing.T) {
 		// workspace (LAM-99), inside the statement that writes the comment.
 		// internal/attachment (LAM-90) reads ticket for the same reason (a file is only stored
 		// against a live ticket in the caller's workspace).
-		Readers: []string{"attachment", "comment", "search"},
+		// internal/export reads these only to scope the caller's export to what the API lets
+		// them read (LMRBE-57); it writes nothing.
+		Readers: []string{"attachment", "comment", "export", "search"},
 		// A comment needs a ticket to hang off; an index row needs one to describe;
 		// and internal/account needs an assigned ticket to prove that deleting an
 		// account leaves the work and drops only the name. Those fixtures are

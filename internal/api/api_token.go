@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/auth"
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/realtime"
 	"github.com/danielgtaylor/huma/v2"
 )
 
@@ -106,7 +107,7 @@ func asTokenBody(t auth.Token) tokenBody {
 │      →  POST /auth/tokens, POST /auth/tokens/list, DELETE /auth/tokens/{id}
 */
 
-func registerAPITokens(api huma.API, svc *auth.Service) {
+func registerAPITokens(api huma.API, svc *auth.Service, hub *realtime.Hub) {
 	sessionOnly := map[string]any{RequireAuth: true, RequireSession: true}
 
 	huma.Register(api, huma.Operation{
@@ -207,6 +208,8 @@ func registerAPITokens(api huma.API, svc *auth.Service) {
 
 			return nil, err
 		}
+		// Sockets opened with the token close too (LMFS-68).
+		hub.EndCredential(in.ID, realtime.ReasonTokenRevoked)
 
 		return nil, nil
 	})

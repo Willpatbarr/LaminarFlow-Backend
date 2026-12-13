@@ -198,7 +198,7 @@ func addMCPTool[In any](s *mcp.Server, perms map[string]auth.Permission, name, d
 	}
 
 	mcp.AddTool(s, &mcp.Tool{Name: name, Description: desc, Annotations: ann},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in In) (*mcp.CallToolResult, any, error) {
+		func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, any, error) {
 			me, ok := auth.FromContext(ctx)
 			if !ok {
 				return toolFailure(NewError(http.StatusUnauthorized, defaultCode(http.StatusUnauthorized),
@@ -208,6 +208,13 @@ func addMCPTool[In any](s *mcp.Server, perms map[string]auth.Permission, name, d
 			if !auth.Allows(me, perm) {
 				return toolFailure(NewError(http.StatusForbidden, CodeInsufficientScope,
 					"the "+name+" tool needs the "+perm.String()+" scope, which this token does not hold")), nil, nil
+			}
+
+			// Postgres refuses U+0000 in text; refuse it here with a 422 (LMRBE-66).
+			if req != nil && req.Params != nil {
+				if e := nullArgumentsError(req.Params.Arguments); e != nil {
+					return toolFailure(e), nil, nil
+				}
 			}
 
 			out, err := run(ctx, me, in)

@@ -71,7 +71,8 @@ database that predates the runner — it refuses once any migration is recorded.
 
 ## Export everything as a zip — JSON for every table, Markdown for documents
 
-Same zip as `POST /api/v1/export`. `-o -` writes to stdout. Attachment bytes are not in it;
+Same zip as `POST /api/v1/export`, but of every workspace; the endpoint holds only what
+its caller can read. `-o -` writes to stdout. Attachment bytes are not in it;
 `scripts/backup.sh` is the backup.
 
     set -a && source .env && set +a && go run ./cmd/export -o export.zip

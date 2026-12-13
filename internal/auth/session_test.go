@@ -113,8 +113,12 @@ func TestLogOutRevokesTheSession(t *testing.T) {
 		t.Fatalf("validate before logout: %v", err)
 	}
 
-	if err := svc.LogOut(ctx, id); err != nil {
+	ended, err := svc.LogOut(ctx, id)
+	if err != nil {
 		t.Fatalf("logout: %v", err)
+	}
+	if ended == "" {
+		t.Errorf("logout returned no session id")
 	}
 
 	if _, err := svc.ValidateSession(ctx, id); !errors.Is(err, ErrInvalidToken) {
@@ -139,8 +143,12 @@ func TestLogOutIsIdempotent(t *testing.T) {
 		if call == "empty" {
 			value = ""
 		}
-		if err := svc.LogOut(ctx, value); err != nil {
+		ended, err := svc.LogOut(ctx, value)
+		if err != nil {
 			t.Errorf("%s logout: %v, want nil", call, err)
+		}
+		if call != "first" && ended != "" {
+			t.Errorf("%s logout ended session %q, want none", call, ended)
 		}
 	}
 }

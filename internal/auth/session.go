@@ -182,21 +182,29 @@ func (s *Service) ValidateSession(ctx context.Context, presented string) (Identi
 │      ctx          context.Context
 │      presented    string      the raw cookie value
 ├─ out ───────────────────────────────────────────
+│      string                   the ended session's id, "" when already gone
 │      error                    nil when already gone
 */
 
-func (s *Service) LogOut(ctx context.Context, presented string) error {
+// The id comes back so the caller can close the change-feed sockets opened with this
+// session (LMFS-68).
+func (s *Service) LogOut(ctx context.Context, presented string) (string, error) {
 	if presented == "" {
-		return nil
+		return "", nil
 	}
 
-	if _, err := s.pool.Exec(ctx,
-		`DELETE FROM session WHERE token_hash = $1`, hashSessionID(presented),
-	); err != nil {
-		return fmt.Errorf("auth: delete session: %w", err)
+	var id string
+	err := s.pool.QueryRow(ctx,
+		`DELETE FROM session WHERE token_hash = $1 RETURNING id::text`, hashSessionID(presented),
+	).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("auth: delete session: %w", err)
 	}
 
-	return nil
+	return id, nil
 }
 
 /*
