@@ -241,22 +241,32 @@ func registerMCPReads(s *mcp.Server, perms map[string]auth.Permission, d *mcpDep
 
 			if in.TeamID != "" {
 				// A ticket belongs to a project, and a project to a team, so a team is a set of
-				// projects. No tickets filter on team directly.
-				projects, err := d.projects.List(ctx, me.AccountID, project.ListParams{
-					Filter: filter.Group{Op: filter.And, Conditions: []filter.Condition{{Field: "team", Op: filter.Eq, Value: in.TeamID}}},
-					Limit:  200,
-				})
-				if err != nil {
-					return nil, listError(err)
+				// projects. No tickets filter on team directly. Every page of the team's
+				// projects is read: stopping at the first left later projects' tickets out
+				// with nothing to say so (LBE-71).
+				var ids []any
+				cursor := ""
+				for {
+					projects, err := d.projects.List(ctx, me.AccountID, project.ListParams{
+						Filter: filter.Group{Op: filter.And, Conditions: []filter.Condition{{Field: "team", Op: filter.Eq, Value: in.TeamID}}},
+						Limit:  200,
+						Cursor: cursor,
+					})
+					if err != nil {
+						return nil, listError(err)
+					}
+					for _, p := range projects.Projects {
+						ids = append(ids, p.ID)
+					}
+					if !projects.HasMore {
+						break
+					}
+					cursor = projects.NextCursor
 				}
-				if len(projects.Projects) == 0 {
+				if len(ids) == 0 {
 					return pageOf[ticketBody](nil, "", false), nil
 				}
 
-				ids := make([]any, len(projects.Projects))
-				for i, p := range projects.Projects {
-					ids[i] = p.ID
-				}
 				g.Conditions = append(g.Conditions, filter.Condition{Field: "project", Op: filter.In, Value: ids})
 			}
 

@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"sort"
@@ -480,5 +481,47 @@ func TestRESTTeamAndProjectCreatesAreAnnounced(t *testing.T) {
 	decode(t, rec, &pr)
 	if ev := readEvent(t, watcher); ev.Type != "project.updated" || ev.ProjectID != pr.ID || ev.TeamID != tm.ID {
 		t.Errorf("after POST /projects the feed said %+v", ev)
+	}
+}
+
+// LBE-71. list_tickets with team_id covers every project of the team, not only the first page
+// of them: a ticket in the team's 202nd project is listed.
+func TestMCPListTicketsByTeamCoversEveryProject(t *testing.T) {
+	f := newFeed(t)
+	cs := f.agent(t, "ticket:read", "ticket:write")
+
+	rec := call(t, f.mux, http.MethodPost, V1+"/teams", map[string]any{"workspace_id": f.team(t).WorkspaceID, "name": "Big"}, f.willC)
+	if rec.Code/100 != 2 {
+		t.Fatalf("create team: %d %.300s", rec.Code, rec.Body)
+	}
+	var tm teamBody
+	decode(t, rec, &tm)
+
+	var first, last projectBody
+	for i := 0; i < 202; i++ {
+		rec := call(t, f.mux, http.MethodPost, V1+"/projects", map[string]any{"team_id": tm.ID, "name": fmt.Sprintf("Big %03d", i)}, f.willC)
+		if rec.Code/100 != 2 {
+			t.Fatalf("create project %d: %d %.300s", i, rec.Code, rec.Body)
+		}
+		var pr projectBody
+		decode(t, rec, &pr)
+		if i == 0 {
+			first = pr
+		}
+		last = pr
+	}
+
+	var a, b ticketBody
+	mcpOK(t, cs, "create_ticket", map[string]any{"project_id": first.ID, "title": "In the first"}, &a)
+	mcpOK(t, cs, "create_ticket", map[string]any{"project_id": last.ID, "title": "In the last"}, &b)
+
+	var list page[ticketBody]
+	mcpOK(t, cs, "list_tickets", map[string]any{"team_id": tm.ID}, &list)
+	got := map[string]bool{}
+	for _, it := range list.Items {
+		got[it.ID] = true
+	}
+	if len(list.Items) != 2 || !got[a.ID] || !got[b.ID] || list.HasMore {
+		t.Errorf("list_tickets team_id = %d tickets (has_more %v), want both, the last project's included", len(list.Items), list.HasMore)
 	}
 }
