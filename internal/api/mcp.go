@@ -14,9 +14,12 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"log"
 	"net/http"
 
@@ -44,6 +47,11 @@ import (
 // `claude mcp add`. Like the change feed it is not an OpenAPI operation, so the OpenAPI
 // document does not change; docs/adr/0008-mcp-endpoint.md is its document.
 const MCPPath = "/mcp"
+
+// mcpMaxRequestBytes is the largest request /mcp reads: the go-sdk's own limit, enforced
+// here first so an oversize request is refused in the error envelope rather than with the
+// SDK's plain-text 413 (LBE-65).
+const mcpMaxRequestBytes = 4 << 20
 
 // A tool that fails answers an MCP tool error (isError: true) whose text is a JSON object with a
 // stable `code` - the codes the REST API raises, plus insufficient_scope for a tool the token's
@@ -161,6 +169,21 @@ func mcpHandler(authSvc *auth.Service, deps *mcpDeps) http.Handler {
 			writeError(w, NewError(http.StatusUnauthorized, defaultCode(http.StatusUnauthorized),
 				"this endpoint requires a credential"))
 			return
+		}
+
+		if r.Body != nil && r.Body != http.NoBody {
+			buf, err := io.ReadAll(io.LimitReader(r.Body, mcpMaxRequestBytes+1))
+			if err != nil {
+				writeError(w, NewError(http.StatusBadRequest, defaultCode(http.StatusBadRequest),
+					"the request body could not be read"))
+				return
+			}
+			if len(buf) > mcpMaxRequestBytes {
+				writeError(w, NewError(http.StatusRequestEntityTooLarge, defaultCode(http.StatusRequestEntityTooLarge),
+					fmt.Sprintf("request body is too large limit=%d bytes", mcpMaxRequestBytes)))
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(buf))
 		}
 
 		inner.ServeHTTP(w, r.WithContext(auth.NewContext(r.Context(), id)))

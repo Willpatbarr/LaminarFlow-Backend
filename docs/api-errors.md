@@ -118,6 +118,7 @@ so add none without scrubbing first.
 | `project_key_taken` | 409 | A project create or update whose `key` another project of the workspace already has. Keys are unique per workspace, so a ticket id names one ticket. Send it again with another key, or on create leave `key` out and one is chosen |
 | `document_not_found` | 404 | Any document operation (LAM-87): absent, archived, or outside your scope. Also the answer to a write that sent no `If-Match` to an archived document, and to unarchiving a document that is not archived |
 | `document_conflict` | 409 | A document write that sent `If-Match` and lost: the document was edited, or archived, since that version. Also a `POST /documents` replaying an `Idempotency-Key` whose document has since been archived (LAM-126; `current.archived_at` is set). Nothing was written. The body carries `current` and `changed_at`; `current.archived_at` is set when it was archived — see [Conflicts carry the other side](#conflicts-carry-the-other-side) |
+| `document_too_large` | 413 | `POST /documents`, `PUT /documents/{id}` or the MCP `save_document` tool (LBE-65) with a body over 1 MiB (1,048,576 bytes, counted as the body's JSON). One limit for every path, so a document any caller saved can be saved again from the app. Nothing was written |
 | `attachment_too_large` | 413 | `POST /attachments` (LAM-90) with a file over the limit (`MAX_ATTACHMENT_BYTES`, 25 MiB by default). Refused while the file streams, or from `Content-Length` before any of it is read; nothing is stored. The body adds `limit_bytes`, the limit in force |
 | `attachment_type_not_allowed` | 415 | `POST /attachments` (LAM-90) with a file whose contents are not an accepted type — HTML, SVG, XML, script, audio and video among them — or whose declared `Content-Type` names one. The type is decided from the file's first bytes; the list of accepted types is on the operation. A request that is not `multipart/form-data` is a 415 with the derived `unsupported_media_type` |
 | `dashboard_project_not_found` | 404 | MCP dashboard tools only: a project that is not on the dashboard. `POST /dashboard/changes` skips such a change and lists it in `skipped` instead |
@@ -149,7 +150,8 @@ so add none without scrubbing first.
 ## Errors from the MCP endpoint (LAM-197)
 
 `/mcp` is not a REST route, so an error there takes one of two forms. A request with no valid
-credential is a 401 in the envelope above, before any MCP traffic. A tool that fails is not an
+credential is a 401 in the envelope above, before any MCP traffic, and a request over 4 MiB is a
+413 `request_entity_too_large` in the same envelope (LBE-65). A tool that fails is not an
 HTTP error: the tool result has `isError: true` and its one text block is a JSON object holding
 the same `code`, `detail` and `status`, and for a 409 the `current` copy, as the REST error
 would. Located `errors` entries keep `message` and `location` but never `value`. The codes are
