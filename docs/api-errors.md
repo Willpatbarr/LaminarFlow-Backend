@@ -217,6 +217,16 @@ They are enforced by the API and the service, not by a database constraint, so a
 before the limit existed stays readable and the limit meets it on its next write: a ticket
 that already has a 5,000-character title cannot be updated until the title is shortened.
 
+### Null characters (LMRBE-66)
+
+No text anywhere may hold U+0000 (`\u0000` in JSON): Postgres cannot store it. Every REST
+operation and every MCP tool refuses it before anything runs, with a `422`, the derived code
+`unprocessable_entity` and one `errors[]` entry with the message "must not contain a null
+character" at the first string holding one: `body.title`, `body.body.content` for a nested
+value, `body.items[2]` in an array, `query.<name>`, or `path`. MCP tool errors use the same
+`body.<argument>` locations. A JSON body over the operation's size limit, and an upload
+(`multipart/form-data`), are not checked this way.
+
 ### Colours (LAM-172)
 
 `status.color` and `label.color` (create and update) are one of eight hue names: `slate`, `blue`,

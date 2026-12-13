@@ -16,6 +16,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"strings"
 	"unicode"
@@ -183,6 +184,14 @@ func limitError(err error) *Error {
 // that builds the API, and has to run before any error is constructed.
 func useErrorEnvelope() {
 	huma.NewError = func(status int, msg string, errs ...error) huma.StatusError {
+		// A 5xx is a fault on this side. What went wrong goes to the log, never into
+		// errors[]: huma passes the handler's own error here, and its text is SQL and
+		// internals (LMRBE-66).
+		if status >= http.StatusInternalServerError && len(errs) > 0 {
+			log.Printf("api: %d %s: %v", status, msg, errors.Join(errs...))
+			errs = nil
+		}
+
 		base, ok := defaultNewError(status, msg, errs...).(*huma.ErrorModel)
 		if !ok {
 			// huma's own constructor returns *ErrorModel and has since v2. The
@@ -221,8 +230,14 @@ func scrubErrorValues(_ huma.Context, _ string, v any) (any, error) {
 	switch e := v.(type) {
 	case *Error:
 		e.Errors = scrubDetails(e.Errors)
+		if e.Status >= http.StatusInternalServerError {
+			e.Errors = nil // LMRBE-66: a 5xx never carries inner error text
+		}
 	case *huma.ErrorModel:
 		e.Errors = scrubDetails(e.Errors)
+		if e.Status >= http.StatusInternalServerError {
+			e.Errors = nil
+		}
 	}
 
 	return v, nil
