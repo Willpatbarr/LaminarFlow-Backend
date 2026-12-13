@@ -158,6 +158,11 @@ remove on `status_id`; there is no version, so re-list on doubt.
 `GET /projects/{id}`, so keep the board you already have; on a create it is the body the POST returned). Neither has a
 version: upsert on the id and re-list on doubt. The MCP tools `create_team` and `create_project` announce the same frames. Needs `team:read` / `project:read`.
 
+`project.deleted` carries `project_id`, `team_id` and `project` (as it was). The project's tickets,
+epics, sprints, milestones, boards and folders went with it and are **not** announced one by one:
+drop them, or list again. Its documents moved to the team and are announced first, as
+`document.updated`. Needs `project:read`.
+
 ## Board events (LAM-85)
 
 `board.created`, `board.updated`, `board.deleted` and `board.column.updated` carry `type`, `actor_id`,

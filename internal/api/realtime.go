@@ -76,6 +76,7 @@ var eventPermission = map[string]auth.Permission{
 	// LAM-149. A team or project rename is read with the GET that returns it.
 	realtime.TeamUpdated:    auth.TeamRead,
 	realtime.ProjectUpdated: auth.ProjectRead,
+	realtime.ProjectDeleted: auth.ProjectRead,
 
 	realtime.BoardCreated:       auth.TicketRead,
 	realtime.BoardUpdated:       auth.TicketRead,
@@ -410,12 +411,16 @@ func (f ticketFeed) publishTeam(workspaceID, actorID string, t team.Team) {
 }
 
 func (f ticketFeed) publishProject(workspaceID, actorID string, p project.Project) {
+	f.publishProjectAs(realtime.ProjectUpdated, workspaceID, actorID, p)
+}
+
+func (f ticketFeed) publishProjectAs(kind, workspaceID, actorID string, p project.Project) {
 	if f.hub == nil {
 		return
 	}
 
 	f.hub.Publish(workspaceID, realtime.Event{
-		Type:      realtime.ProjectUpdated,
+		Type:      kind,
 		ActorID:   actorID,
 		At:        time.Now().UTC(),
 		TeamID:    p.TeamID,

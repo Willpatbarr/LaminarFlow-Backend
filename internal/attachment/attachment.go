@@ -566,3 +566,29 @@ func newKey() (string, error) {
 
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:]), nil
 }
+
+// ProjectKeys is the storage name of every file uploaded to a ticket of a project, read in
+// the transaction that is about to delete them all. Nothing else knows the names once the
+// rows are gone; Discard them after the commit.
+func (s *Service) ProjectKeys(ctx context.Context, tx pgx.Tx, projectID string) ([]string, error) {
+	rows, err := tx.Query(ctx,
+		`SELECT a.storage_key FROM attachment a JOIN ticket t ON t.id = a.ticket_id WHERE t.project_id = $1::uuid`, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("attachment: project keys: %w", err)
+	}
+
+	keys, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("attachment: project keys: %w", err)
+	}
+
+	return keys, nil
+}
+
+// Discard removes files whose rows are gone. A failure is logged and leaves a file nothing
+// points at, as Delete's does.
+func (s *Service) Discard(keys []string) {
+	for _, k := range keys {
+		s.discard(k)
+	}
+}

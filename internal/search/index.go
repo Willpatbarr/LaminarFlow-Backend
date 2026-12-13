@@ -459,3 +459,19 @@ func ClearProject(ctx context.Context, tx pgx.Tx, projectID string) error {
 
 	return nil
 }
+
+// ReleaseProject moves the index rows of a project's documents, and of the comments on
+// them, to its team. Run before the project is deleted, which would take them with it
+// (project_id is CASCADE) while the documents live on. A ticket's rows are left to go.
+func ReleaseProject(ctx context.Context, tx pgx.Tx, projectID, teamID string) error {
+	if _, err := tx.Exec(ctx,
+		`UPDATE search_index si SET project_id = NULL, team_id = $2::uuid
+		  WHERE si.project_id = $1::uuid
+		    AND (si.document_id IS NOT NULL
+		         OR EXISTS (SELECT 1 FROM comment c WHERE c.id = si.comment_id AND c.document_id IS NOT NULL))`,
+		projectID, teamID); err != nil {
+		return fmt.Errorf("search: release project %s: %w", projectID, err)
+	}
+
+	return nil
+}
