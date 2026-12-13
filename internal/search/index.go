@@ -12,6 +12,7 @@
 ╠═ reached from ════════════════════════════════════════════════════════════════════════
 ║      internal/document.Save  →  ClearDocument then IndexDocument
 ║      internal/project.Create →  IndexProject, inside its transaction
+║      internal/project.Update →  ClearProject, IndexProject, inside its transaction
 ║      Rebuild                 →  all of them
 ╚═══════════════════════════════════════════════════════════════════════════════════════
 */
@@ -411,9 +412,8 @@ func ClearTicket(ctx context.Context, tx pgx.Tx, ticketID string) error {
 // a project row is not scoped under a project (0037). team_id is set, project_id is
 // not, which is the same shape a team-level document has.
 //
-// There is no archive for projects and no rename yet, so nothing calls ClearProject
-// today. It exists so the day a rename lands, the clear-then-index pair every other
-// source has is already there.
+// A rename (project.Update) clears the row and indexes it again, in its own transaction,
+// the clear-then-index pair every other source has (LBE-70).
 func IndexProject(ctx context.Context, tx pgx.Tx, projectID string) error {
 	if _, err := tx.Exec(ctx, projectInsert+` AND p.id = $1::uuid`, projectID); err != nil {
 		return fmt.Errorf("search: index project %s: %w", projectID, err)

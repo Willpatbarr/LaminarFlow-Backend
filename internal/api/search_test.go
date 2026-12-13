@@ -464,3 +464,23 @@ func TestSearchWebSyntaxIsNotPrefixMatched(t *testing.T) {
 		t.Errorf("-minus ignored: %v", ids(got))
 	}
 }
+
+// LBE-70. A renamed project is found by its new name and no longer by its old one.
+func TestSearchFindsARenamedProjectByItsNewName(t *testing.T) {
+	f := newFeed(t)
+
+	rec := call(t, f.mux, http.MethodPut, V1+"/projects/"+f.project.ID, map[string]any{"name": "Florbproj"}, f.willC)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("rename: status %d - %.300s", rec.Code, rec.Body)
+	}
+
+	hits := f.search(t, f.willC, map[string]any{"q": "florbproj"})
+	if len(hits) != 1 || hits[0].Type != "project" || hits[0].ID != f.project.ID || hits[0].Title != "Florbproj" {
+		t.Errorf("the new name found %+v, want the project, titled Florbproj", hits)
+	}
+	for _, h := range f.search(t, f.willC, map[string]any{"q": "core"}) {
+		if h.Type == "project" && h.ID == f.project.ID {
+			t.Errorf("the old name still finds the project: %+v", h)
+		}
+	}
+}

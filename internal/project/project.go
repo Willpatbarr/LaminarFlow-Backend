@@ -353,6 +353,15 @@ func (s *Service) Update(ctx context.Context, accountID, id string, p UpdatePara
 		return Project{}, ErrNotFound
 	}
 
+	// The search row holds the name, so a rename rewrites it in the same transaction, or
+	// search keeps finding the project by its old name and never by its new one (LBE-70).
+	if err := search.ClearProject(ctx, tx, id); err != nil {
+		return Project{}, err
+	}
+	if err := search.IndexProject(ctx, tx, id); err != nil {
+		return Project{}, err
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		return Project{}, fmt.Errorf("project: commit: %w", err)
 	}
