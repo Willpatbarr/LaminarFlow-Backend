@@ -18,6 +18,7 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // ErrNeighbourNotFound means before_id or after_id names no live ticket in the target
@@ -80,12 +81,45 @@ type MoveParams struct {
 // in one statement. That rewrite changes position on tickets that are not the one being
 // moved. Those are written like edits too - version + 1 - and returned, so the caller
 // announces each as ticket.updated.
+//
+// Drops into one column take turns (LBE-67): each takes a lock on the target column before
+// it locks its own card. Without it two drops that both renumbered each held their own card
+// and waited for the other's, a deadlock Postgres broke by failing one of them with a 500. A
+// deadlock that still happens - with some other writer - is retried, a few times, as a
+// fresh transaction.
 func (s *Service) Move(ctx context.Context, accountID string, p MoveParams) (Ticket, []Ticket, error) {
+	for attempt := 1; ; attempt++ {
+		t, renumbered, err := s.move(ctx, accountID, p)
+
+		var pgErr *pgconn.PgError
+		if attempt < moveAttempts && errors.As(err, &pgErr) && pgErr.Code == deadlockDetected {
+			continue
+		}
+
+		return t, renumbered, err
+	}
+}
+
+// moveAttempts is how many times Move runs a drop that Postgres keeps failing as a deadlock.
+const moveAttempts = 3
+
+// deadlockDetected is Postgres's SQLSTATE for a transaction it aborted to break a deadlock.
+const deadlockDetected = "40P01"
+
+func (s *Service) move(ctx context.Context, accountID string, p MoveParams) (Ticket, []Ticket, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return Ticket{}, nil, fmt.Errorf("ticket: begin: %w", err)
 	}
 	defer tx.Rollback(ctx)
+
+	// The column lock, keyed on the target status: a column is a project and a status, and
+	// the project is not known until the card is read, so drops into one status in other
+	// projects of the team wait too. They are short; that is the cheaper side of the trade.
+	if _, err := tx.Exec(ctx,
+		`SELECT pg_advisory_xact_lock(hashtextextended('ticket_column:' || $1::text, 0))`, p.StatusID); err != nil {
+		return Ticket{}, nil, fmt.Errorf("ticket: move column lock: %w", err)
+	}
 
 	// Scope, liveness and the version precondition are all predicates of the one
 	// statement that takes the lock, so a refusal is explained by the same noRow every
