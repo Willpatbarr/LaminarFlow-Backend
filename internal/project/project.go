@@ -84,6 +84,7 @@ type Column struct {
 ┃      ID          string
 ┃      TeamID      string
 ┃      Name        string
+┃      Key         string      the letters of its ticket ids; "" only for a row written around Create
 ┃      BoardID     string      empty when bare
 ┃      Columns     []Column    one per team status
 ┣━ created by ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -94,6 +95,7 @@ type Project struct {
 	ID        string
 	TeamID    string
 	Name      string
+	Key       string
 	BoardID   string
 	Columns   []Column
 	CreatedAt time.Time
@@ -106,6 +108,10 @@ type CreateParams struct {
 	TeamID string
 	Name   string
 	Bare   bool
+
+	// Key is the letters of the project's ticket ids (0054). "" means choose one from
+	// the name; a key that is given must be valid and free in the workspace.
+	Key string
 }
 
 /*
@@ -116,6 +122,7 @@ type CreateParams struct {
 ┣━ methods ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ┃      Create(ctx, accountID, CreateParams)   →  Project, error
 ┃      Get(ctx, accountID, id)                →  Project, error
+┃      Update(ctx, accountID, id, UpdateParams)  →  Project, error
 ┃      WorkspaceID(ctx, projectID)            →  string, error
 ┣━ created by ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ┃      NewService                  one per process
@@ -143,8 +150,9 @@ func NewService(pool *pgxpool.Pool) *Service {
 ├─ out ───────────────────────────────────────────
 │      Project                   with its board
 │      error                     ErrNotFound · *textlimit.FieldError
+│                                ErrKeyInvalid · ErrKeyTaken
 ├─ example ───────────────────────────────────────
-│      "Core"  →  a board with 3 columns
+│      "Core"  →  key COR, a board with 3 columns
 */
 
 // Create is one transaction: the project, its board, the board's columns and their
@@ -165,17 +173,41 @@ func (s *Service) Create(ctx context.Context, accountID string, p CreateParams) 
 	}
 	defer tx.Rollback(ctx)
 
+	// The workspace is read first because the key is unique within it, and chooseKey
+	// needs to know which one to lock. The same membership join the INSERT carries, so a
+	// team the caller cannot reach is refused here, before anything is locked.
+	var workspaceID string
+	err = tx.QueryRow(ctx,
+		`SELECT tm.workspace_id::text
+		   FROM team tm
+		   JOIN workspace_member wm
+		        ON wm.workspace_id = tm.workspace_id AND wm.account_id = $2::uuid
+		  WHERE tm.id = $1::uuid`,
+		p.TeamID, accountID,
+	).Scan(&workspaceID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Project{}, ErrNotFound
+	}
+	if err != nil {
+		return Project{}, fmt.Errorf("project: workspace of team: %w", err)
+	}
+
+	key, err := chooseKey(ctx, tx, workspaceID, "", p.Key, p.Name)
+	if err != nil {
+		return Project{}, err
+	}
+
 	var pr Project
 	err = tx.QueryRow(ctx,
-		`INSERT INTO project (team_id, name)
-		 SELECT tm.id, $2
+		`INSERT INTO project (team_id, name, key)
+		 SELECT tm.id, $2, $4
 		   FROM team tm
 		   JOIN workspace_member wm
 		        ON wm.workspace_id = tm.workspace_id AND wm.account_id = $3::uuid
 		  WHERE tm.id = $1::uuid
-		 RETURNING id::text, team_id::text, name, created_at, updated_at`,
-		p.TeamID, p.Name, accountID,
-	).Scan(&pr.ID, &pr.TeamID, &pr.Name, &pr.CreatedAt, &pr.UpdatedAt)
+		 RETURNING id::text, team_id::text, name, coalesce(key, ''), created_at, updated_at`,
+		p.TeamID, p.Name, accountID, key,
+	).Scan(&pr.ID, &pr.TeamID, &pr.Name, &pr.Key, &pr.CreatedAt, &pr.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Project{}, ErrNotFound
 	}
@@ -218,14 +250,14 @@ func (s *Service) Get(ctx context.Context, accountID, id string) (Project, error
 	var pr Project
 
 	err := s.pool.QueryRow(ctx,
-		`SELECT p.id::text, p.team_id::text, p.name, p.created_at, p.updated_at
+		`SELECT p.id::text, p.team_id::text, p.name, coalesce(p.key, ''), p.created_at, p.updated_at
 		   FROM project p
 		   JOIN team tm ON tm.id = p.team_id
 		   JOIN workspace_member wm
 		        ON wm.workspace_id = tm.workspace_id AND wm.account_id = $2::uuid
 		  WHERE p.id = $1::uuid`,
 		id, accountID,
-	).Scan(&pr.ID, &pr.TeamID, &pr.Name, &pr.CreatedAt, &pr.UpdatedAt)
+	).Scan(&pr.ID, &pr.TeamID, &pr.Name, &pr.Key, &pr.CreatedAt, &pr.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Project{}, ErrNotFound
 	}
@@ -236,43 +268,101 @@ func (s *Service) Get(ctx context.Context, accountID, id string) (Project, error
 	return pr, nil
 }
 
+// UpdateParams is what a project write may change. Name is always written; Key is left
+// alone when nil, so a client that has never heard of keys cannot clear or change one by
+// renaming a project.
+type UpdateParams struct {
+	Name string
+	Key  *string
+}
+
 /*
 ┌─ project ───────────────────────────────────────
-│  renames a project the caller may reach
+│  renames a project, and may change its key
 ├─ in ────────────────────────────────────────────
 │      ctx          context.Context
 │      accountID    string
 │      id           string
-│      name         string
+│      p            UpdateParams    Key nil = leave the key alone
 ├─ out ───────────────────────────────────────────
-│      Project                   as renamed, without its board
+│      Project                   as written, without its board
 │      error                     ErrNotFound · *textlimit.FieldError
+│                                ErrKeyInvalid · ErrKeyTaken
+├─ example ───────────────────────────────────────
+│      Key "MOB" on MMA  →  MMA-12 is now MOB-12
 */
 
-// Rename is LAM-149. Project names are not unique (0006), so there is no collision
-// error. No version column: last write wins, like a milestone.
-func (s *Service) Rename(ctx context.Context, accountID, id, name string) (Project, error) {
-	if err := textlimit.Required("name", name, MaxNameLength); err != nil {
+// Update is LAM-149's rename, plus the key (0054). Project names are not unique (0006),
+// so a name has no collision error; a key has. No version column: last write wins, like
+// a milestone.
+//
+// Changing the key changes the id of every ticket in the project, because a ticket
+// stores its number and reads the letters from here. The numbers do not move.
+func (s *Service) Update(ctx context.Context, accountID, id string, p UpdateParams) (Project, error) {
+	if err := textlimit.Required("name", p.Name, MaxNameLength); err != nil {
 		return Project{}, err
 	}
 
-	tag, err := s.pool.Exec(ctx,
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Project{}, fmt.Errorf("project: begin: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	if p.Key != nil {
+		var workspaceID string
+		err := tx.QueryRow(ctx,
+			`SELECT tm.workspace_id::text
+			   FROM project p
+			   JOIN team tm ON tm.id = p.team_id
+			   JOIN workspace_member wm
+			        ON wm.workspace_id = tm.workspace_id AND wm.account_id = $2::uuid
+			  WHERE p.id = $1::uuid`,
+			id, accountID,
+		).Scan(&workspaceID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Project{}, ErrNotFound
+		}
+		if err != nil {
+			return Project{}, fmt.Errorf("project: workspace of project: %w", err)
+		}
+
+		// An empty key is not "choose one for me" here, as it is on Create: a project
+		// that has a key keeps it unless it is given another.
+		if *p.Key == "" {
+			return Project{}, ErrKeyInvalid
+		}
+		if _, err := chooseKey(ctx, tx, workspaceID, id, *p.Key, p.Name); err != nil {
+			return Project{}, err
+		}
+	}
+
+	tag, err := tx.Exec(ctx,
 		`UPDATE project p
-		    SET name = $2, updated_at = now()
+		    SET name = $2, key = coalesce($4, p.key), updated_at = now()
 		  WHERE p.id = $1::uuid
 		    AND EXISTS (SELECT 1 FROM team tm
 		                  JOIN workspace_member wm
 		                    ON wm.workspace_id = tm.workspace_id AND wm.account_id = $3::uuid
 		                 WHERE tm.id = p.team_id)`,
-		id, name, accountID)
+		id, p.Name, accountID, p.Key)
 	if err != nil {
-		return Project{}, fmt.Errorf("project: rename: %w", err)
+		return Project{}, fmt.Errorf("project: update: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
 		return Project{}, ErrNotFound
 	}
 
+	if err := tx.Commit(ctx); err != nil {
+		return Project{}, fmt.Errorf("project: commit: %w", err)
+	}
+
 	return s.Get(ctx, accountID, id)
+}
+
+// Rename is Update for a caller that only has a name.
+func (s *Service) Rename(ctx context.Context, accountID, id, name string) (Project, error) {
+	return s.Update(ctx, accountID, id, UpdateParams{Name: name})
 }
 
 // seedBoard writes the board, one column per team status, and the mapping between them.

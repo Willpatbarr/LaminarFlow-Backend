@@ -542,6 +542,8 @@ type eventWire struct {
 
 	ActivityID string         `json:"activity_id"`
 	Activity   map[string]any `json:"activity"`
+
+	Dashboard map[string]any `json:"dashboard"`
 }
 
 // readEvent is the next event a test about something else cares about: the activity.created

@@ -115,6 +115,8 @@ var eventPermission = map[string]auth.Permission{
 	realtime.ReviewRequestUpdated: auth.TicketRead,
 
 	realtime.ActivityCreated: auth.TicketRead,
+
+	realtime.DashboardUpdated: auth.TicketRead,
 }
 
 // feedFilter is the hub's allow function for one identity: nil (everything) for a session.
@@ -252,7 +254,7 @@ func feedHandler(authSvc *auth.Service, accounts *account.Service, hub *realtime
 			return
 		}
 
-		switch err := hub.Serve(w, r, profile.WorkspaceID, feedFilter(id)); {
+		switch err := hub.Serve(w, r, profile.WorkspaceID, id.AccountID, feedFilter(id)); {
 		case err == nil:
 		case errors.Is(err, realtime.ErrClosed):
 			writeError(w, NewError(http.StatusServiceUnavailable, defaultCode(http.StatusServiceUnavailable),

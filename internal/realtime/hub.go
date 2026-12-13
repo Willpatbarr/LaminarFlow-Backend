@@ -107,6 +107,10 @@ const (
 
 	// LAM-89. An activity event carries the log entry in `activity`; see Event.
 	ActivityCreated = "activity.created"
+
+	// A dashboard event carries the dashboard in `dashboard`, and goes only to its owner's
+	// connections (PublishTo); see Event.
+	DashboardUpdated = "dashboard.updated"
 )
 
 // helloFrame is the first frame on every connection. A socket that is open is not a
@@ -224,6 +228,11 @@ type Event struct {
 	// activity.updated or activity.deleted; entries vanish only with their ticket or document.
 	ActivityID string `json:"activity_id,omitempty"`
 	Activity   any    `json:"activity,omitempty"`
+
+	// dashboard.updated carries Dashboard, the REST DashboardBody whole, and Version (above):
+	// a client applies it only if it is newer than its copy. A dashboard is one account's, so
+	// this is the one event that does not go to the whole workspace.
+	Dashboard any `json:"dashboard,omitempty"`
 }
 
 /*
@@ -253,8 +262,9 @@ type Options struct {
 ┃      ctx      context.Context        cancelled by Close
 ┃      wg       sync.WaitGroup         one per Serve in flight
 ┣━ methods ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-┃      Serve(w, r, workspaceID, allow)    →  error
+┃      Serve(w, r, workspaceID, accountID, allow)    →  error
 ┃      Publish(workspaceID, Event)
+┃      PublishTo(workspaceID, accountID, Event)
 ┃      Connections(workspaceID)    →  int
 ┃      Close()
 ┣━ created by ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -303,6 +313,7 @@ func NewHub(opts Options) *Hub {
 // as it likes - the queue is what keeps that from reaching anyone else.
 type conn struct {
 	workspace string
+	account   string
 	send      chan []byte
 
 	// allow says whether this client may be sent an event of a type; nil means all.
@@ -322,6 +333,7 @@ type conn struct {
 │      w              http.ResponseWriter
 │      r              *http.Request
 │      workspaceID    string      resolved by the caller, once
+│      accountID      string      whose connection it is, for PublishTo
 │      allow          func(eventType string) bool    nil: every event (LAM-129)
 ├─ out ───────────────────────────────────────────
 │      error          ErrClosed · the library's refusal · nil on a clean end
@@ -336,7 +348,7 @@ type conn struct {
 //
 // A hijacked connection is invisible to http.Server.Shutdown, which is why Close exists
 // and why main calls it first.
-func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, workspaceID string, allow func(eventType string) bool) error {
+func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, workspaceID, accountID string, allow func(eventType string) bool) error {
 	// Counted from the first line, not from registration, so Close cannot return
 	// while a Serve is still between Accept and the registry.
 	if !h.enter() {
@@ -381,7 +393,7 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, workspaceID string, 
 		<-readerDone
 	}()
 
-	c := &conn{workspace: workspaceID, allow: allow, send: make(chan []byte, h.opts.SendQueue), cancel: cancel}
+	c := &conn{workspace: workspaceID, account: accountID, allow: allow, send: make(chan []byte, h.opts.SendQueue), cancel: cancel}
 
 	// The hello is queued before the connection is registered, so it is always the
 	// first frame and no event can overtake it.
@@ -481,6 +493,12 @@ func (h *Hub) remove(c *conn) {
 // The event is encoded once for all recipients. An event nobody is connected for costs
 // a map lookup, and the encode is skipped.
 func (h *Hub) Publish(workspaceID string, ev Event) {
+	h.PublishTo(workspaceID, "", ev)
+}
+
+// PublishTo is Publish for an event that is one account's business: it reaches only that
+// account's connections in the workspace, on every device. An empty account is everyone.
+func (h *Hub) PublishTo(workspaceID, accountID string, ev Event) {
 	h.mu.RLock()
 	set := h.conns[workspaceID]
 	if len(set) == 0 {
@@ -499,6 +517,9 @@ func (h *Hub) Publish(workspaceID string, ev Event) {
 
 	var slow []*conn
 	for c := range set {
+		if accountID != "" && c.account != accountID {
+			continue
+		}
 		if c.allow != nil && !c.allow(ev.Type) {
 			continue
 		}

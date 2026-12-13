@@ -23,9 +23,13 @@ import (
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/account"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/auth"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/comment"
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/dashboard"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/document"
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/epic"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/label"
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/milestone"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/project"
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/savedview"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/search"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/sprint"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/team"
@@ -50,7 +54,9 @@ const MCPPath = "/mcp"
 ┃  the services the tools call, and the feed their writes publish to
 ┣━ attributes ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ┃      tickets, accounts, teams, projects, sprints, labels,
-┃      documents, comments, search     *<resource>.Service
+┃      documents, comments, search,
+┃      epics, milestones, views,
+┃      dashboards                      *<resource>.Service
 ┃      feed                            ticketFeed
 ┣━ created by ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ┃      NewMux                          one per process
@@ -69,7 +75,13 @@ type mcpDeps struct {
 	documents *document.Service
 	comments  *comment.Service
 	search    *search.Service
-	feed      ticketFeed
+
+	epics      *epic.Service
+	milestones *milestone.Service
+	views      *savedview.Service
+	dashboards *dashboard.Service
+
+	feed ticketFeed
 }
 
 /*

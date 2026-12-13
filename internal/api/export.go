@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/dashboard"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/export"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/idempotency"
 
@@ -25,8 +26,9 @@ import (
 type APIOption func(*apiOptions)
 
 type apiOptions struct {
-	export *export.Service
-	idem   *idempotency.Store
+	dashboards *dashboard.Service
+	export     *export.Service
+	idem       *idempotency.Store
 }
 
 // WithExport enables the export endpoint's handler. Without it the route is still

@@ -297,6 +297,15 @@ It is published right after the `ticket.*` or `document.*` event of the write th
 (skip it if its `id` is already there). A ticket's status change from a status delete, and a board drop into another
 column, each publish theirs too. On doubt, re-list.
 
+## Dashboard events
+
+`dashboard.updated` carries `version` and `dashboard`, the body of `GET /dashboard` whole. It is the
+one event that does not go to the whole workspace: a dashboard is its owner's alone, so only
+connections signed in as that account receive it, on every device (`Hub.PublishTo`). Apply it when
+its version is newer than your copy. The MCP dashboard tools announce the same frame, which is how a
+change an agent makes shows up in the open app. A change that leaves the dashboard as it was is not
+announced. Needs `ticket:read`.
+
 ## Not here yet
 
 No per-connection filtering (a project, a status), no events for resources other than tickets, statuses, boards, epics, sprints, milestones, labels, documents, document folders, comments, review requests and activity,

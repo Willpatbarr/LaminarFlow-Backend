@@ -114,8 +114,10 @@ func errorCode(t *testing.T, text string) string {
 }
 
 var (
-	readTools  = []string{"get_document", "get_ticket", "list_comments", "list_labels", "list_sprints", "list_tickets", "search"}
-	writeTools = []string{"add_comment", "create_ticket", "move_ticket", "save_document", "update_ticket"}
+	readTools = []string{"get_dashboard", "get_document", "get_ticket", "list_comments", "list_document_folders", "list_epics",
+		"list_labels", "list_milestones", "list_sprints", "list_tickets", "list_views", "search"}
+	writeTools = []string{"add_comment", "create_ticket", "move_ticket", "remove_dashboard_piece", "remove_dashboard_project",
+		"save_dashboard_piece", "save_dashboard_project", "save_document", "undo_dashboard", "update_ticket"}
 )
 
 func TestMCPRefusesACallerWithoutAValidCredential(t *testing.T) {

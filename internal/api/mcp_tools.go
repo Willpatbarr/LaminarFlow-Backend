@@ -40,9 +40,10 @@ import (
 //
 // Ids are UUIDs. Bodies - descriptions, comments, documents - are Markdown (ADR 0006).
 
-const mcpInstructions = "LaminarFlow tickets, comments and documents. Every id is a UUID; get them from " +
+const mcpInstructions = "LaminarFlow tickets, comments, documents and the person's dashboard. Every id is a UUID; get them from " +
 	"list_teams, list_projects, list_statuses, list_sprints, list_labels, list_members, list_tickets or search. " +
-	"Descriptions, comments and document bodies are Markdown. A tool that fails returns isError with a JSON " +
+	"Descriptions, comments and document bodies are Markdown. The dashboard is the page the LaminarFlow app opens on: " +
+	"one box per project, each holding a few pieces the person chose. Start with get_dashboard, and change it only as asked. A tool that fails returns isError with a JSON " +
 	"object whose `code` is stable (for example insufficient_scope, ticket_not_found, ticket_conflict)."
 
 // pageArgs is the paging every list tool shares.
@@ -192,6 +193,7 @@ func newMCPServer(d *mcpDeps) (*mcp.Server, map[string]auth.Permission) {
 
 	registerMCPReads(s, perms, d)
 	registerMCPWrites(s, perms, d)
+	registerMCPDashboard(s, perms, d)
 
 	return s, perms
 }
@@ -661,7 +663,7 @@ func registerMCPWrites(s *mcp.Server, perms map[string]auth.Permission, d *mcpDe
 		})
 
 	addMCPTool(s, perms, "create_project",
-		"Creates a project in a team and returns it: {id, team_id, name, board_id, columns}. Needs team_id (from list_teams) and name. "+
+		"Creates a project in a team and returns it: {id, team_id, name, key, board_id, columns}. key is the letters of its ticket ids (MMA-12), chosen from the name. Needs team_id (from list_teams) and name. "+
 			"The project comes with a board that has a column per status the team has. Open browsers show the new project live.",
 		auth.ProjectWrite, true, func(ctx context.Context, me auth.Identity, in createProjectArgs) (any, error) {
 			p, err := d.projects.Create(ctx, me.AccountID, project.CreateParams{TeamID: in.TeamID, Name: in.Name})
