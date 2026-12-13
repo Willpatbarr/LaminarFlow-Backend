@@ -35,6 +35,7 @@ import (
 	"time"
 
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/aspect"
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/auth"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/filter"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/search"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/textlimit"
@@ -112,18 +113,25 @@ type Comment struct {
 	// EditedAt is when the body was last edited (PUT /comments/{id}), nil if never. Unlike
 	// UpdatedAt it does not move on a review status change (LAM-132).
 	EditedAt *time.Time
+	// ViaTokenID and ViaTokenLabel name the API token the comment was created with
+	// (LFW-109), nil for a session write. The id goes nil when the token row is deleted;
+	// the label is a copy and stays. An edit does not change them.
+	ViaTokenID    *string
+	ViaTokenLabel *string
 
 	WorkspaceID string
 }
 
 func (c *Comment) dest() []any {
 	return []any{&c.ID, &c.TicketID, &c.DocumentID, &c.FieldID, &c.RegionStart, &c.RegionEnd,
-		&c.AuthorID, &c.Body, &c.ReviewStatus, &c.CreatedAt, &c.UpdatedAt, &c.EditedAt, &c.WorkspaceID}
+		&c.AuthorID, &c.Body, &c.ReviewStatus, &c.CreatedAt, &c.UpdatedAt, &c.EditedAt,
+		&c.ViaTokenID, &c.ViaTokenLabel, &c.WorkspaceID}
 }
 
 const columns = `c.id::text, c.ticket_id::text, c.document_id::text, c.field_id::text,
                  c.region_start, c.region_end, c.author_id::text, c.body, c.review_status,
-                 c.created_at, c.updated_at, c.edited_at, w.workspace_id::text`
+                 c.created_at, c.updated_at, c.edited_at,
+                 c.via_token_id::text, c.via_token_label, w.workspace_id::text`
 
 // from is the comment joined to its parent and the parent's workspace, once. A comment
 // reaches its workspace through whichever arm it uses (0017's exclusive arc): a ticket via
@@ -260,18 +268,20 @@ func (s *Service) Create(ctx context.Context, accountID string, p CreateParams) 
 	defer tx.Rollback(ctx)
 
 	c := Comment{WorkspaceID: workspaceID}
+	viaID, viaLabel := auth.Via(ctx)
 	err = tx.QueryRow(ctx,
 		`INSERT INTO comment (ticket_id, document_id, field_id, region_start, region_end,
-		                      author_id, body, idempotency_key)
-		 VALUES ($1::uuid, $2::uuid, $3::uuid, $4::int, $5::int, $6::uuid, $7, $8::text)
+		                      author_id, body, idempotency_key, via_token_id, via_token_label)
+		 VALUES ($1::uuid, $2::uuid, $3::uuid, $4::int, $5::int, $6::uuid, $7, $8::text, $9::uuid, $10)
 		 ON CONFLICT (author_id, idempotency_key) WHERE idempotency_key IS NOT NULL
 		 DO NOTHING
 		 RETURNING id::text, ticket_id::text, document_id::text, field_id::text,
 		           region_start, region_end, author_id::text, body, review_status,
-		           created_at, updated_at`,
+		           created_at, updated_at, via_token_id::text, via_token_label`,
 		p.TicketID, p.DocumentID, p.FieldID, p.RegionStart, p.RegionEnd, accountID, p.Body, p.IdempotencyKey,
+		viaID, viaLabel,
 	).Scan(&c.ID, &c.TicketID, &c.DocumentID, &c.FieldID, &c.RegionStart, &c.RegionEnd,
-		&c.AuthorID, &c.Body, &c.ReviewStatus, &c.CreatedAt, &c.UpdatedAt)
+		&c.AuthorID, &c.Body, &c.ReviewStatus, &c.CreatedAt, &c.UpdatedAt, &c.ViaTokenID, &c.ViaTokenLabel)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// The key was used between the lookup and the insert. Read it on this transaction's
 		// connection: a pool read here would hold two connections per loser, and sixteen

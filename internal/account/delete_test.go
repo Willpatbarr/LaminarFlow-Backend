@@ -300,6 +300,44 @@ func TestCredentialsGoWithTheAccount(t *testing.T) {
 	}
 }
 
+// LFW-109. A comment made with a token keeps the token's label after the account, and so
+// the token, is deleted: the id goes null with the token row, the label is a copy.
+func TestATokensLabelOutlivesTheToken(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+
+	var tokenID, ticketID, commentID string
+	if err := w.pool.QueryRow(ctx,
+		`INSERT INTO api_token (account_id, label, token_prefix, token_hash)
+		 VALUES ($1::uuid, 'agent', 'lfw109ab', 'h') RETURNING id::text`, w.leaver).Scan(&tokenID); err != nil {
+		t.Fatalf("fixture token: %v", err)
+	}
+	if err := w.pool.QueryRow(ctx,
+		`INSERT INTO ticket (project_id, title) VALUES ($1::uuid, 'Fix login') RETURNING id::text`,
+		w.project).Scan(&ticketID); err != nil {
+		t.Fatalf("fixture ticket: %v", err)
+	}
+	if err := w.pool.QueryRow(ctx,
+		`INSERT INTO comment (ticket_id, author_id, body, via_token_id, via_token_label)
+		 VALUES ($1::uuid, $2::uuid, 'from the agent', $3::uuid, 'agent') RETURNING id::text`,
+		ticketID, w.leaver, tokenID).Scan(&commentID); err != nil {
+		t.Fatalf("fixture comment: %v", err)
+	}
+
+	if _, err := w.svc.Delete(ctx, w.leaver); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+
+	var id, label *string
+	if err := w.pool.QueryRow(ctx,
+		`SELECT via_token_id::text, via_token_label FROM comment WHERE id = $1::uuid`, commentID).Scan(&id, &label); err != nil {
+		t.Fatalf("the comment went with the token: %v", err)
+	}
+	if id != nil || label == nil || *label != "agent" {
+		t.Errorf("via_token_id=%v via_token_label=%v, want null and \"agent\"", id, label)
+	}
+}
+
 // The sweep runs first, so a deletion that finds no account must not have swept
 // anything - otherwise a wrong id costs somebody their views on the way to a 404.
 func TestDeletingAnAbsentAccountSweepsNothing(t *testing.T) {

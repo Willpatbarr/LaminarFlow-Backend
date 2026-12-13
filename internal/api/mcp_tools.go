@@ -319,7 +319,8 @@ func registerMCPReads(s *mcp.Server, perms map[string]auth.Permission, d *mcpDep
 
 	addMCPTool(s, perms, "list_comments",
 		"Lists the comments on a ticket or a document, oldest first. Pass ticket_id or document_id. Returns {items, next_cursor, has_more}; "+
-			"each item is {id, author_id, body (Markdown), created_at, edited_at}.",
+			"each item is {id, author_id, body (Markdown), created_at, edited_at, via_token}. via_token is {id, label} of the API token "+
+			"the comment was created with, or null for one written in the app.",
 		auth.TicketRead, false, func(ctx context.Context, me auth.Identity, in listCommentsArgs) (any, error) {
 			if (in.TicketID == "") == (in.DocumentID == "") {
 				return nil, newFieldError(defaultCode(http.StatusUnprocessableEntity),

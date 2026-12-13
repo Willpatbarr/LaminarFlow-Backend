@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/auth"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/document"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/filter"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/search"
@@ -226,14 +227,16 @@ func (s *Service) CreateReview(ctx context.Context, accountID string, p ReviewPa
 	anchor := string(runes[p.RegionStart:p.RegionEnd])
 
 	var id string
+	viaID, viaLabel := auth.Via(ctx)
 	err = tx.QueryRow(ctx,
 		`INSERT INTO comment (document_id, field_id, region_start, region_end, author_id, body,
-		                      review_status, anchor_text, idempotency_key)
-		 VALUES ($1::uuid, $2::uuid, $3, $4, $5::uuid, $6, 'pending', $7, $8::text)
+		                      review_status, anchor_text, idempotency_key, via_token_id, via_token_label)
+		 VALUES ($1::uuid, $2::uuid, $3, $4, $5::uuid, $6, 'pending', $7, $8::text, $9::uuid, $10)
 		 ON CONFLICT (author_id, idempotency_key) WHERE idempotency_key IS NOT NULL
 		 DO NOTHING
 		 RETURNING id::text`,
 		p.DocumentID, p.FieldID, p.RegionStart, p.RegionEnd, accountID, p.Body, anchor, p.IdempotencyKey,
+		viaID, viaLabel,
 	).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// The key was used between the lookup and the insert; read the winner on this connection.

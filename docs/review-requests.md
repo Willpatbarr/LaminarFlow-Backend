@@ -170,6 +170,8 @@ Filter fields: `document_id`, `field_id`, `author_id`, `reviewer_id`, `review_st
   that default off.
 * Only review requests are returned, never plain comments, and only those on documents the
   caller can reach.
+* Each request carries `via_token`: `{id, label}` of the API token it was created with, or
+  `null` when it was made in the app (LFW-109; see [activity.md](activity.md)).
 
 ## Errors and events
 
