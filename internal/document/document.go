@@ -72,6 +72,15 @@ type FieldError struct {
 func (e *FieldError) Error() string { return fmt.Sprintf("%v (%s)", e.Kind, e.Field) }
 func (e *FieldError) Unwrap() error { return e.Kind }
 
+// MaxBodyBytes is the largest body a write accepts, measured as the body's JSON as this
+// package encodes it (LBE-65). One limit for every path: REST and the MCP save_document tool
+// both reach Write, and the REST document routes accept a request far larger than this (see
+// internal/api), so a document any caller saved can always be saved again from the app.
+const MaxBodyBytes = 1 << 20
+
+// ErrTooLarge: the body is over MaxBodyBytes. Nothing was written.
+var ErrTooLarge = errors.New("document: body is too large")
+
 // MaxTitleLength is the longest title a write accepts, in characters (internal/textlimit).
 // Enforced here and not as a CHECK, for the reason ticket's limits are: rows written before
 // the limit existed must stay writable.
@@ -106,6 +115,11 @@ type Change struct {
 	// Conversion is set only when the write turned a normal document into an aspect one
 	// (LAM-136), and nil otherwise. Anchors that named ContentKey must follow the text.
 	Conversion *Conversion
+
+	// Type is the document's type after the write. On a normal document every anchor is in
+	// ContentKey, so one that still names a field - the document was an aspect until this
+	// write - must follow the text back (LBE-76).
+	Type string
 }
 
 // Conversion says where a normal document's text went when it became an aspect document.
@@ -358,6 +372,9 @@ func (s *Service) WriteIdempotent(ctx context.Context, p SaveParams) (Document, 
 	if err != nil {
 		return Document{}, false, fmt.Errorf("marshal body: %w", err)
 	}
+	if len(raw) > MaxBodyBytes {
+		return Document{}, false, ErrTooLarge
+	}
 
 	var normalized map[string]any
 	if err := json.Unmarshal(raw, &normalized); err != nil {
@@ -398,7 +415,7 @@ func (s *Service) WriteIdempotent(ctx context.Context, p SaveParams) (Document, 
 		}
 
 		for _, react := range s.reactions {
-			staled, err := react(ctx, tx, Change{DocumentID: d.ID, WorkspaceID: d.WorkspaceID, Before: before, After: d.Body, Conversion: conv})
+			staled, err := react(ctx, tx, Change{DocumentID: d.ID, WorkspaceID: d.WorkspaceID, Before: before, After: d.Body, Conversion: conv, Type: d.Type})
 			if err != nil {
 				return Document{}, false, err
 			}

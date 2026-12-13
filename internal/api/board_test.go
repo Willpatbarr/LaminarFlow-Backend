@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"sync"
 	"testing"
 )
 
@@ -747,5 +748,54 @@ func TestARenumberingMoveAnnouncesEveryTicketItRewrote(t *testing.T) {
 	}
 	if renumbered == 0 {
 		t.Errorf("no renumbering happened, so nothing was announced: the test did not reach the case")
+	}
+}
+
+// LBE-67. Two drops into one column at the same moment, both into a gap with no room left,
+// so both renumber the column: each holds its own card's row lock and its renumber rewrites
+// the other's card. That deadlocked in Postgres and one drop answered 500. Every drop must
+// succeed.
+func TestConcurrentDropsThatBothRenumberAllSucceed(t *testing.T) {
+	f := newFeed(t)
+	todo := f.team(t).Statuses[0].ID
+
+	first := f.withStatus(t, "first", todo)
+	for _, name := range []string{"c1", "c2", "c3", "c4", "c5", "c6", "c7"} {
+		f.withStatus(t, name, todo)
+	}
+	x := f.withStatus(t, "x", todo)
+	y := f.withStatus(t, "y", todo)
+
+	for round := 0; round < 30; round++ {
+		// "first" is at 1024 after every renumber; x and y sit together one above it, so
+		// a drop of either just after "first" finds no whole number left and renumbers.
+		for _, id := range []string{x.ID, y.ID} {
+			if code, body := f.move(t, id, map[string]any{"status_id": todo, "position": 1025}); code != http.StatusOK {
+				t.Fatalf("round %d: placing %s: %d - %s", round, id, code, body)
+			}
+		}
+
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		codes := make([]int, 2)
+		bodies := make([][]byte, 2)
+		for i, mover := range []struct{ id, cookie string }{{x.ID, f.willC}, {y.ID, f.sarahC}} {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				rec := call(t, f.mux, http.MethodPost, V1+"/tickets/"+mover.id+"/move",
+					map[string]any{"status_id": todo, "after_id": first.ID}, mover.cookie)
+				codes[i], bodies[i] = rec.Code, rec.Body.Bytes()
+			}()
+		}
+		close(start)
+		wg.Wait()
+
+		for i := range codes {
+			if codes[i] != http.StatusOK {
+				t.Fatalf("round %d: a drop answered %d - %.300s", round, codes[i], bodies[i])
+			}
+		}
 	}
 }

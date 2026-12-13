@@ -867,3 +867,84 @@ func TestConvertingToAnAspectAlsoMovesAPlainAnchoredComment(t *testing.T) {
 		t.Errorf("row = %v %d %d, %v", field, start, end, err)
 	}
 }
+
+// LBE-76. A document that goes aspect and back to normal anchors its review requests in its
+// content again: field_id null. The same text keeps its approval, and a rewrite of it goes
+// stale.
+func TestBackToNormalMovesReviewAnchorsBackToContent(t *testing.T) {
+	f := newFeed(t)
+	const text = "Keep this exact clause safe please, it is legal text."
+	doc := f.document(t, f.willC, map[string]any{"title": "Notes", "project_id": f.project.ID,
+		"body": map[string]string{"content": text}})
+	r := f.review(t, f.willC, map[string]any{"document_id": doc.ID, "region_start": 0, "region_end": 53,
+		"body": "ok?", "reviewer_ids": []string{f.sarah.AccountID}})
+	if rec := f.decide(t, f.sarahC, r.ID, "approved"); rec.Code != http.StatusOK {
+		t.Fatalf("approve: %d %s", rec.Code, rec.Body)
+	}
+	typeID, _ := f.aspectType(t, f.willC, "Summary")
+
+	f.makeAspect(t, doc, typeID, map[string]string{})
+	normal := documentWire{ID: doc.ID, Type: "normal"}
+	f.putDocText(t, normal, "content", text)
+
+	list := f.reviews(t, f.willC, where(cond("document_id", doc.ID), cond("review_status", "approved")))
+	if len(list) != 1 || list[0].FieldID != nil || list[0].RegionStart != 0 || list[0].RegionEnd != 53 || list[0].ReviewStatus != "approved" {
+		t.Fatalf("after aspect and back = %+v, want field_id null, 0..53, still approved", list)
+	}
+
+	f.putDocText(t, normal, "content", "Something completely different now, nothing alike at all!!")
+	if got := f.oneReview(t, r.ID); got.ReviewStatus != "pending" || got.StaleReason == nil {
+		t.Errorf("after a rewrite = %+v, want pending, stale", got)
+	}
+}
+
+// LBE-77. Re-anchoring by search on the way to an aspect counts offsets in the stored Markdown:
+// a list marker before the words must not shift the request onto other words.
+func TestConvertingFindsTheAnchorTextInTheStoredMarkdown(t *testing.T) {
+	f := newFeed(t)
+	const text = "Intro line.\n\n- first item\n- second item target words\n\nEnd."
+	doc := f.document(t, f.willC, map[string]any{"title": "Notes", "project_id": f.project.ID,
+		"body": map[string]string{"content": text}})
+	r := f.review(t, f.willC, map[string]any{"document_id": doc.ID, "region_start": 40, "region_end": 52,
+		"body": "?", "reviewer_ids": []string{f.sarah.AccountID}})
+	if r.AnchorText == nil || *r.AnchorText != "target words" {
+		t.Fatalf("anchor = %v, want target words", r.AnchorText)
+	}
+	typeID, fields := f.aspectType(t, f.willC, "Summary", "Other")
+
+	// Filling the first field in the same request takes the search path.
+	f.makeAspect(t, doc, typeID, map[string]string{fields[0]: text})
+
+	list := f.reviews(t, f.willC, where(cond("document_id", doc.ID)))
+	if len(list) != 1 || list[0].FieldID == nil || *list[0].FieldID != fields[0] || list[0].RegionStart != 40 || list[0].RegionEnd != 52 {
+		t.Errorf("after conversion = %+v, want the first field at 40..52", list)
+	}
+}
+
+// LBE-78. The stale rule slices the stored Markdown, which the offsets count: an edit just
+// after the reviewed words keeps the approval even with markup before them, and an edit of
+// the words themselves still sends it back.
+func TestAnEditOutsideTheWordsKeepsTheApprovalWithMarkdownBeforeThem(t *testing.T) {
+	f := newFeed(t)
+	const text = "**Bold** and _it_ start.\n\nApproved words here. Tail text."
+	doc := f.document(t, f.willC, map[string]any{"title": "Spec", "project_id": f.project.ID,
+		"body": map[string]string{"content": text}})
+	r := f.review(t, f.willC, map[string]any{"document_id": doc.ID, "region_start": 26, "region_end": 40,
+		"body": "ok?", "reviewer_ids": []string{f.sarah.AccountID}})
+	if r.AnchorText == nil || *r.AnchorText != "Approved words" {
+		t.Fatalf("anchor = %v, want Approved words", r.AnchorText)
+	}
+	if rec := f.decide(t, f.sarahC, r.ID, "approved"); rec.Code != http.StatusOK {
+		t.Fatalf("approve: %d %s", rec.Code, rec.Body)
+	}
+
+	f.putDocText(t, doc, "content", "**Bold** and _it_ start.\n\nApproved words HERE! TAIL text.")
+	if got := f.oneReview(t, r.ID); got.ReviewStatus != "approved" || got.StaleReason != nil {
+		t.Fatalf("after an edit outside the words = %+v, want still approved", got)
+	}
+
+	f.putDocText(t, doc, "content", "**Bold** and _it_ start.\n\nRejected terms HERE! TAIL text.")
+	if got := f.oneReview(t, r.ID); got.ReviewStatus != "pending" || got.StaleReason == nil {
+		t.Errorf("after rewriting the words = %+v, want pending, stale", got)
+	}
+}

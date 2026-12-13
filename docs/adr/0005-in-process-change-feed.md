@@ -48,7 +48,9 @@ and it is why every event carries the whole ticket.
 
 ### 3. A slow client is dropped, not waited for
 
-Each connection has a bounded send queue (64 frames). `Publish` never blocks: if a queue is full
+Each connection has a bounded send queue (4096 frames; it was 64 until LBE-74, when one status
+delete over a few hundred tickets, about two frames a ticket in one burst, overflowed every
+connection in the workspace, fast ones included). `Publish` never blocks: if a queue is full
 the connection is closed and removed, and the client reconnects and re-lists. One stalled tab
 cannot hold up a ticket write, which is the request that happened to publish, nor delay any other
 connection. A write that cannot finish in 10 seconds drops the connection by the same path.

@@ -102,9 +102,10 @@ no approval to lose.
 
 The rule, with nothing else in it:
 
-1. The anchored text is the field's text (`search.FieldText` of `body[field_id]`, or of
-   `body["content"]` when `field_id` is null) sliced by `region_start`..`region_end` in code
-   points, taken from the body before the write and from the body after it. A field that has
+1. The anchored text is the field's stored Markdown (`body[field_id]`, or `body["content"]`
+   when `field_id` is null), the string the offsets count, sliced by
+   `region_start`..`region_end` in code points (LBE-78: it was the plain text, which the
+   offsets do not count, so any Markdown before the range shifted the slice), taken from the body before the write and from the body after it. A field that has
    shrunk below the range yields what is left of it.
 2. Changed characters = `max(len(before), len(after))` less the common prefix less the common
    suffix, in code points (the suffix is measured after the prefix, so they never overlap).
@@ -127,10 +128,22 @@ null `field_id` (an API client can create them) are re-pointed by the same rule 
 
 If the text did not move as is (the same request also filled the first field, so the old `content`
 was dropped), each request is re-anchored by searching its stored `anchor_text` in the new fields,
-in the type's order, and the first match gives the new field and offsets (in code points); an
+in the type's order, and the first match gives the new field and offsets (in code points of the
+stored Markdown, as every offset is; LBE-77); an
 approval so re-anchored stays approved, as it is the same text. A request whose `anchor_text` is
 empty (a caret) or cannot be found is left exactly as it was: `field_id` null, offsets unchanged.
 It then matches no field, and an approved one goes back to pending as "anchored text changed".
+
+### Turning an Aspect back into a normal document (LBE-76)
+
+On a normal document every request anchors into `content`, `field_id` null. A write that leaves
+a document normal points any of its requests that still name a field (it was an aspect until this
+write) back at `content`, in the same transaction, whatever their status: the same offsets when
+`content` holds the field's text unchanged, otherwise the first place its `anchor_text` is found in
+`content`, otherwise the same offsets. An approval is then checked by the rule above, comparing the
+reviewed text in the field before the write with the text at the new offsets in `content`: the
+same text keeps its approval, a rewrite goes stale. Each re-pointed request is announced as
+`review_request.updated` (a plain comment as `comment.updated`).
 
 Approving again (or requesting changes) clears `stale_reason`. The change is announced as
 `review_request.updated` ([realtime.md](realtime.md#review-request-events-lam-113)).

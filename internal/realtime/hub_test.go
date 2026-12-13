@@ -406,3 +406,28 @@ func TestAClientThatSendsDataIsClosed(t *testing.T) {
 
 	waitFor(t, "the connection to leave the hub", func() bool { return hub.Connections("w1") == 0 })
 }
+
+// LBE-74. One bulk write - a status delete over a few hundred tickets - publishes about two
+// frames a ticket in a single burst. A client that reads every frame must stay connected
+// through it, with the production queue.
+func TestAReadingClientSurvivesOneBulkChange(t *testing.T) {
+	hub, srv := newHub(t, Options{})
+	c := connected(t, srv, "w1")
+
+	const burst = 1200
+	ev := Event{Type: TicketUpdated, TicketID: "t-1", ActorID: "a-1", At: time.Now(),
+		Ticket: map[string]any{"description": strings.Repeat("x", 1<<10)}}
+	for v := 1; v <= burst; v++ {
+		ev.Version = v
+		hub.Publish("w1", ev)
+	}
+
+	for v := 1; v <= burst; v++ {
+		if got := mustRead(t, c); got["version"] != float64(v) {
+			t.Fatalf("frame %d: version %v, want %d", v, got["version"], v)
+		}
+	}
+	if n := hub.Connections("w1"); n != 1 {
+		t.Errorf("%d connections after the burst, want the reading client still there", n)
+	}
+}

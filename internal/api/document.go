@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"reflect"
 	"strconv"
@@ -39,6 +40,16 @@ const CodeDocumentNotFound = "document_not_found"
 // archived); a document has one, and `current.archived_at` says which happened, because
 // nothing yet needs the two told apart by code.
 const CodeDocumentConflict = "document_conflict"
+
+// The 413 a document write gets when its body is over document.MaxBodyBytes (LBE-65), from
+// REST and from the save_document tool alike.
+const CodeDocumentTooLarge = "document_too_large"
+
+// documentRequestBytes is the request size the document create and update routes accept.
+// It is well above document.MaxBodyBytes on purpose: the service's limit is the one a caller
+// meets, and a client that escapes more than Go does (Swift writes "/" as "\/") must still be
+// able to send back any body the service took. It matches the MCP endpoint's request limit.
+const documentRequestBytes = 4 << 20
 
 // The two 422s that are about a document's shape rather than a length. Each has its own
 // code because each has its own input to fix: document_field_unknown puts the offending
@@ -295,6 +306,9 @@ func documentError(err error) error {
 		return NewError(http.StatusNotFound, CodeDocumentNotFound, "no such document")
 	case errors.Is(err, document.ErrAspectTypeNotFound):
 		return NewError(http.StatusNotFound, CodeAspectNotFound, "no such aspect type")
+	case errors.Is(err, document.ErrTooLarge):
+		return NewError(http.StatusRequestEntityTooLarge, CodeDocumentTooLarge,
+			fmt.Sprintf("the document's body is larger than the %d byte limit", document.MaxBodyBytes))
 	}
 
 	var conflict *document.Conflict
@@ -444,8 +458,9 @@ func registerDocuments(api huma.API, svc *document.Service, tickets *ticket.Serv
 			"`Idempotent-Replayed: true` with the original document as it is now - same status, 200, as a " +
 			"fresh create. A replay publishes nothing on the change feed. If the original has been archived " +
 			"the answer is a 409 `document_conflict` carrying it. The body of a replay is ignored.",
-		Metadata:  needs(auth.TicketWrite),
-		Responses: documentConflictResponses(api, documentReplayConflict),
+		Metadata:     needs(auth.TicketWrite),
+		Responses:    documentConflictResponses(api, documentReplayConflict),
+		MaxBodyBytes: documentRequestBytes,
 	}, func(ctx context.Context, in *createDocumentInput) (*createDocumentOutput, error) {
 		me, _ := auth.FromContext(ctx)
 
@@ -515,8 +530,9 @@ func registerDocuments(api huma.API, svc *document.Service, tickets *ticket.Serv
 			"Without it, a write to an archived document is `document_not_found`. A document's team is fixed at creation; its project can be changed with `project_id` (a uuid, or null for a team-wide document with no project), and is left alone when `project_id` is omitted. " +
 			"Its folder is changed the same way with `folder_id`; moving it to another project without one takes it out of its folder. " +
 			"Sending `type: aspect` with an `aspect_type_id` on a normal document turns it into an aspect document: see `body`.",
-		Metadata:  needs(auth.TicketWrite),
-		Responses: documentConflictResponses(api, documentIfMatchConflict),
+		Metadata:     needs(auth.TicketWrite),
+		Responses:    documentConflictResponses(api, documentIfMatchConflict),
+		MaxBodyBytes: documentRequestBytes,
 	}, func(ctx context.Context, in *updateDocumentInput) (*documentOutput, error) {
 		me, _ := auth.FromContext(ctx)
 
