@@ -212,7 +212,7 @@ func TestMCPListsOnlyTheToolsATokenMayCall(t *testing.T) {
 
 	// Creating a team or a project is team:write / project:write, not ticket:write.
 	got = toolNames(t, f.agent(t, "team:write", "project:write"))
-	if strings.Join(got, ",") != "create_project,create_team" {
+	if strings.Join(got, ",") != "create_project,create_team,update_project" {
 		t.Errorf("team:write + project:write sees %v", got)
 	}
 

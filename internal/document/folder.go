@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/search"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/textlimit"
 
 	"github.com/jackc/pgx/v5"
@@ -402,4 +403,39 @@ func (s *Service) DeleteFolder(ctx context.Context, accountID, id string) (Delet
 	}
 
 	return out, nil
+}
+
+// ReleaseProject re-files a project's documents under its team, in the caller's
+// transaction, for a project about to be deleted: the schema alone would leave them filed
+// nowhere and take them out of search. Archived ones move too. Returns the live ones, for
+// the caller to announce after the commit.
+func (s *Service) ReleaseProject(ctx context.Context, tx pgx.Tx, projectID, teamID string) ([]Document, error) {
+	rows, err := tx.Query(ctx,
+		`WITH d AS (
+		     UPDATE document
+		        SET project_id = NULL, folder_id = NULL, team_id = $2::uuid, updated_at = now(), version = version + 1
+		      WHERE project_id = $1::uuid
+		  RETURNING *)
+		 SELECT `+columns+` FROM d`, projectID, teamID)
+	if err != nil {
+		return nil, fmt.Errorf("document: release project: %w", err)
+	}
+	defer rows.Close()
+
+	var out []Document
+	for rows.Next() {
+		var d Document
+		if err := d.scan(rows); err != nil {
+			return nil, fmt.Errorf("document: release scan: %w", err)
+		}
+		if d.ArchivedAt == nil {
+			out = append(out, d)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("document: release rows: %w", err)
+	}
+	rows.Close()
+
+	return out, search.ReleaseProject(ctx, tx, projectID, teamID)
 }

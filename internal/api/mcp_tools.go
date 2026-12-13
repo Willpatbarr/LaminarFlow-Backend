@@ -168,6 +168,12 @@ type createProjectArgs struct {
 	Name   string `json:"name" jsonschema:"1 to 100 characters"`
 }
 
+type updateProjectArgs struct {
+	ID   string `json:"id" jsonschema:"the project, from list_projects"`
+	Name string `json:"name,omitempty" jsonschema:"1 to 100 characters; omit to keep"`
+	Key  string `json:"key,omitempty" jsonschema:"the letters its ticket ids start with, MMA in MMA-12: 3 to 5, no other project's; every ticket id of the project changes with it; omit to keep"`
+}
+
 type projectIDArgs struct {
 	ProjectID string `json:"project_id" jsonschema:"the project, from list_projects"`
 }
@@ -660,6 +666,38 @@ func registerMCPWrites(s *mcp.Server, perms map[string]auth.Permission, d *mcpDe
 			d.feed.publishTeam(t.WorkspaceID, me.AccountID, t)
 
 			return asTeamBody(t), nil
+		})
+
+	addMCPTool(s, perms, "update_project",
+		"Renames a project, or changes the letters its ticket ids start with, and returns it: {id, team_id, name, key}. Send only what changes. "+
+			"Fails with project_key_taken when another project has the letters. Open apps show the change live. Deleting a project is for a person to do, in the app.",
+		auth.ProjectWrite, true, func(ctx context.Context, me auth.Identity, in updateProjectArgs) (any, error) {
+			if err := checkIDs("id", in.ID); err != nil {
+				return nil, err
+			}
+			cur, err := d.projects.Get(ctx, me.AccountID, in.ID)
+			if err != nil {
+				return nil, projectError(err)
+			}
+
+			up := project.UpdateParams{Name: cur.Name}
+			if in.Name != "" {
+				up.Name = in.Name
+			}
+			if in.Key != "" {
+				key := strings.ToUpper(in.Key)
+				up.Key = &key
+			}
+
+			p, err := d.projects.Update(ctx, me.AccountID, in.ID, up)
+			if err != nil {
+				return nil, projectError(err)
+			}
+			if ws, err := d.projects.WorkspaceID(ctx, p.ID); err == nil {
+				d.feed.publishProject(ws, me.AccountID, p)
+			}
+
+			return asProjectBody(p), nil
 		})
 
 	addMCPTool(s, perms, "create_project",

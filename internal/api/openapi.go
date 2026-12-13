@@ -118,6 +118,7 @@ func NewHumaAPI(mux *http.ServeMux, authSvc *auth.Service, ticketSvc *ticket.Ser
 	registerAspectTypes(api, aspectSvc, documentSvc, ao.idem)
 	registerSettings(api, settingSvc)
 	registerBootstrap(api, teamSvc, projSvc, ticketFeed{hub: hub, projects: projSvc}, ao.idem)
+	registerProjectDelete(api, projSvc, documentSvc, attachmentSvc, ticketFeed{hub: hub, projects: projSvc})
 	registerStatuses(api, teamSvc, boardSvc, ticketFeed{hub: hub, projects: projSvc}, ao.idem)
 	registerAccounts(api, accountSvc)
 	registerMembers(api, accountSvc)

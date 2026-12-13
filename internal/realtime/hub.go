@@ -60,6 +60,10 @@ const (
 	TeamUpdated    = "team.updated"
 	ProjectUpdated = "project.updated"
 
+	// project.deleted carries ProjectID, TeamID and the project as it was. Everything that
+	// was only the project's went with it and is not announced row by row.
+	ProjectDeleted = "project.deleted"
+
 	// LAM-85. A board event carries the board in `board`; board.column.updated carries
 	// the column in `column` as well. See Event.
 	BoardCreated       = "board.created"
