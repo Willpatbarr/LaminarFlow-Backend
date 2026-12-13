@@ -897,3 +897,26 @@ func TestBackToNormalMovesReviewAnchorsBackToContent(t *testing.T) {
 		t.Errorf("after a rewrite = %+v, want pending, stale", got)
 	}
 }
+
+// LBE-77. Re-anchoring by search on the way to an aspect counts offsets in the stored Markdown:
+// a list marker before the words must not shift the request onto other words.
+func TestConvertingFindsTheAnchorTextInTheStoredMarkdown(t *testing.T) {
+	f := newFeed(t)
+	const text = "Intro line.\n\n- first item\n- second item target words\n\nEnd."
+	doc := f.document(t, f.willC, map[string]any{"title": "Notes", "project_id": f.project.ID,
+		"body": map[string]string{"content": text}})
+	r := f.review(t, f.willC, map[string]any{"document_id": doc.ID, "region_start": 40, "region_end": 52,
+		"body": "?", "reviewer_ids": []string{f.sarah.AccountID}})
+	if r.AnchorText == nil || *r.AnchorText != "target words" {
+		t.Fatalf("anchor = %v, want target words", r.AnchorText)
+	}
+	typeID, fields := f.aspectType(t, f.willC, "Summary", "Other")
+
+	// Filling the first field in the same request takes the search path.
+	f.makeAspect(t, doc, typeID, map[string]string{fields[0]: text})
+
+	list := f.reviews(t, f.willC, where(cond("document_id", doc.ID)))
+	if len(list) != 1 || list[0].FieldID == nil || *list[0].FieldID != fields[0] || list[0].RegionStart != 40 || list[0].RegionEnd != 52 {
+		t.Errorf("after conversion = %+v, want the first field at 40..52", list)
+	}
+}

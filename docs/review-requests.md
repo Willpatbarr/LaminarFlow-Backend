@@ -127,7 +127,8 @@ null `field_id` (an API client can create them) are re-pointed by the same rule 
 
 If the text did not move as is (the same request also filled the first field, so the old `content`
 was dropped), each request is re-anchored by searching its stored `anchor_text` in the new fields,
-in the type's order, and the first match gives the new field and offsets (in code points); an
+in the type's order, and the first match gives the new field and offsets (in code points of the
+stored Markdown, as every offset is; LBE-77); an
 approval so re-anchored stays approved, as it is the same text. A request whose `anchor_text` is
 empty (a caret) or cannot be found is left exactly as it was: `field_id` null, offsets unchanged.
 It then matches no field, and an approved one goes back to pending as "anchored text changed".

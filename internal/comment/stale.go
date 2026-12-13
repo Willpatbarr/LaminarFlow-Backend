@@ -273,13 +273,11 @@ func reanchor(c document.Change, start, end int, anchorText string) (field strin
 		return "", 0, 0, false
 	}
 
-	needle := []rune(anchorText)
+	// The search is in the stored Markdown, which is what the offsets count and what
+	// anchor_text was cut from; the plain text gave offsets into a different string (LBE-77).
 	for _, id := range c.Conversion.Fields {
-		hay := []rune(search.FieldText(c.After[id]))
-		for i := 0; i+len(needle) <= len(hay); i++ {
-			if string(hay[i:i+len(needle)]) == anchorText {
-				return id, i, i + len(needle), true
-			}
+		if i := runeIndex(storedText(c.After[id]), anchorText); i >= 0 {
+			return id, i, i + len([]rune(anchorText)), true
 		}
 	}
 
