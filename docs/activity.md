@@ -23,11 +23,19 @@ may read what happened to it. There is no write operation; entries exist only as
 
 ## Entry
 
-`id`, `entity_type`, `entity_id`, `actor_id`, `kind`, `field`, `summary_before`, `summary_after`, `name_before`, `name_after`, `created_at`.
+`id`, `entity_type`, `entity_id`, `actor_id`, `kind`, `field`, `summary_before`, `summary_after`, `name_before`, `name_after`, `via_token`, `created_at`.
 
 * `actor_id` is the account that made the change. A token acts as its owner, so a change made with a token is
-  recorded as that account; the token itself is not recorded. Null when the account has since been deleted
+  recorded as that account, and `via_token` says which token. Null when the account has since been deleted
   (the history stays) or the write had no account (a document written for a workspace by code, not by a caller).
+* `via_token` (LFW-109, migration `0056`) is `{id, label}` of the API token the change was made with, or `null`
+  for a change made in a browser or app session. It is what lets a client show "You (via token CI agent)" instead
+  of "You" for a change an agent made with the person's own token. `label` is a copy taken when the change was
+  made: revoking or deleting the token does not change it. `id` is the token's id (as in
+  `POST /api/v1/auth/tokens/list`), and becomes `null` only if the token row itself is deleted (its account was deleted);
+  `label` stays. Nothing secret is sent: not the prefix, not any part of the token. Entries written before
+  `0056` have `null`: which token made them was never stored. The same object is on comments and review
+  requests (the token the comment was created with; an edit does not change it).
 * `summary_before` / `summary_after` are not diffs. For `status_changed`, `assignee_changed`, `parent_changed`
   (the epic), `label_added` (id in `summary_after`), `label_removed` (id in `summary_before`),
   `aspect_type_changed` and the `milestone` field they are the **ids** before and after (null for none), so an entry

@@ -56,6 +56,7 @@ type reviewRequestBody struct {
 	DecidedBy    *string        `json:"decided_by" nullable:"true" format:"uuid" doc:"Who last approved or requested changes. Kept when the request goes back to pending, so a client can say who approved before it went stale. Null if it was never decided, was decided before this was recorded, or that account was deleted."`
 	DecidedAt    *time.Time     `json:"decided_at" nullable:"true" doc:"When that decision was made. Null if never decided."`
 	DecisionNote *string        `json:"decision_note" nullable:"true" doc:"The optional note that came with that decision. Null if none was given."`
+	ViaToken     *viaTokenBody  `json:"via_token" doc:"The API token the request was created with (LFW-109), or null for a write made in a browser or app session, and for writes made before tokens were recorded. A token acts as its owner, so the account is the same either way: this is what tells a change an agent made with a person's own token from one the person made by hand. An edit does not change it."`
 }
 
 func asReviewRequestBody(r comment.ReviewRequest) reviewRequestBody {
@@ -73,6 +74,7 @@ func asReviewRequestBody(r comment.ReviewRequest) reviewRequestBody {
 		DecidedBy:    r.DecidedBy,
 		DecidedAt:    utcPtr(r.DecidedAt),
 		DecisionNote: r.DecisionNote,
+		ViaToken:     asViaToken(r.ViaTokenID, r.ViaTokenLabel),
 	}
 	if r.DocumentID != nil {
 		b.DocumentID = *r.DocumentID

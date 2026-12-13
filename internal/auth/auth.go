@@ -71,6 +71,7 @@ type Scope string
 ┣━ attributes ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ┃      AccountID    string
 ┃      TokenID      string           empty for a session
+┃      TokenLabel   string           the token's label; empty for a session
 ┃      SessionID    string           empty for a token
 ┃      Scopes       []Scope          nil for a session
 ┣━ created by ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -80,8 +81,12 @@ type Scope string
 type Identity struct {
 	AccountID string
 	TokenID   string
-	SessionID string
-	Scopes    []Scope
+	// TokenLabel is the token's label as it was when the request was authenticated. The
+	// writers copy it onto activity and comment rows (LFW-109), so a change made with a
+	// token still names it after the token is revoked or deleted.
+	TokenLabel string
+	SessionID  string
+	Scopes     []Scope
 }
 
 /*
@@ -136,6 +141,7 @@ func (s *Service) Validate(ctx context.Context, presented string) (Identity, err
 	var (
 		id        string
 		accountID string
+		label     string
 		hash      string
 		scopes    []string
 		expiresAt *time.Time
@@ -143,10 +149,10 @@ func (s *Service) Validate(ctx context.Context, presented string) (Identity, err
 	)
 
 	err := s.pool.QueryRow(ctx,
-		`SELECT id, account_id, token_hash, scopes, expires_at, revoked_at
+		`SELECT id, account_id, label, token_hash, scopes, expires_at, revoked_at
 		   FROM api_token
 		  WHERE token_prefix = $1`, prefix,
-	).Scan(&id, &accountID, &hash, &scopes, &expiresAt, &revokedAt)
+	).Scan(&id, &accountID, &label, &hash, &scopes, &expiresAt, &revokedAt)
 
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
@@ -177,7 +183,7 @@ func (s *Service) Validate(ctx context.Context, presented string) (Identity, err
 		    AND (last_used_at IS NULL OR last_used_at < now() - $2::interval)`,
 		id, lastUsedInterval.String())
 
-	return Identity{AccountID: accountID, TokenID: id, Scopes: toScopes(scopes)}, nil
+	return Identity{AccountID: accountID, TokenID: id, TokenLabel: label, Scopes: toScopes(scopes)}, nil
 }
 
 /*

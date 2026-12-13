@@ -27,19 +27,56 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 )
 
+// viaTokenBody names the API token a change was made with (LFW-109). Only the id and the
+// label: never the prefix or any part of the secret.
+type viaTokenBody struct {
+	ID    *string `json:"id"`
+	Label string  `json:"label"`
+}
+
+// Schema marks the object nullable, as changedBy does: huma refuses a nullable tag on a
+// field that references a named struct, and a session write sends null.
+func (viaTokenBody) Schema(huma.Registry) *huma.Schema {
+	return &huma.Schema{
+		Type:                 huma.TypeObject,
+		Nullable:             true,
+		AdditionalProperties: false,
+		Description: "The API token a write was made with (LFW-109). A token acts as its owner, so the account is the same either way: " +
+			"this tells a change an agent made with a person's own token from one the person made by hand. Null for a write made in a " +
+			"browser or app session, and for writes made before tokens were recorded. Never any secret part of the token.",
+		Properties: map[string]*huma.Schema{
+			"id": {Type: huma.TypeString, Format: "uuid", Nullable: true,
+				Description: "The token's id, as in POST /api/v1/auth/tokens/list. Null once the token row itself is gone (its account was deleted); the label stays."},
+			"label": {Type: huma.TypeString,
+				Description: "The token's label when the write was made. A copy: it stays after the token is revoked or deleted."},
+		},
+		Required: []string{"id", "label"},
+	}
+}
+
+// asViaToken is the via_token object for a stored id and label, or nil for a session write.
+func asViaToken(id, label *string) *viaTokenBody {
+	if label == nil {
+		return nil
+	}
+
+	return &viaTokenBody{ID: id, Label: *label}
+}
+
 // activityBody is one entry of a ticket's or a document's history (LAM-89).
 type activityBody struct {
-	ID            string    `json:"id"`
-	EntityType    string    `json:"entity_type" enum:"ticket,document"`
-	EntityID      string    `json:"entity_id" format:"uuid"`
-	ActorID       *string   `json:"actor_id" nullable:"true" doc:"The account that made the change; a token acts as its owner. Null when the account has been deleted or the write had none: render \"someone\"."`
-	Kind          string    `json:"kind" enum:"created,status_changed,assignee_changed,parent_changed,label_added,label_removed,archived,unarchived,aspect_type_changed,field_changed,sprint_added,sprint_removed" doc:"What happened. sprint_added and sprint_removed (LAM-204) are ticket-only. Document entries are only created, archived, unarchived, aspect_type_changed and field_changed."`
-	Field         *string   `json:"field" nullable:"true" doc:"Only for field_changed: ticket - title, description or milestone; document - title or fields."`
-	SummaryBefore *string   `json:"summary_before" nullable:"true" doc:"The value before the change; null for none. status_changed, assignee_changed, parent_changed (the epic), label_removed, aspect_type_changed and milestone carry the id of the thing, so they stay true after a rename. sprint_removed carries the sprint id here. title and description carry the text, cut to 200 characters. A document's fields carry the sorted ids of the fields that had a value."`
-	SummaryAfter  *string   `json:"summary_after" nullable:"true" doc:"The value after the change, in the same form. label_added carries the label id here, sprint_added the sprint id."`
-	NameBefore    *string   `json:"name_before" nullable:"true" doc:"For status_changed the name of the status in summary_before, for sprint_removed the name of the sprint, as it was when the change happened (a later rename does not change it). Null for other kinds, for no status, and for old entries whose status was already deleted before names were stored."`
-	NameAfter     *string   `json:"name_after" nullable:"true" doc:"For status_changed the name of the status in summary_after, for sprint_added the name of the sprint, in the same form."`
-	CreatedAt     time.Time `json:"created_at"`
+	ID            string        `json:"id"`
+	EntityType    string        `json:"entity_type" enum:"ticket,document"`
+	EntityID      string        `json:"entity_id" format:"uuid"`
+	ActorID       *string       `json:"actor_id" nullable:"true" doc:"The account that made the change; a token acts as its owner (via_token says which token). Null when the account has been deleted or the write had none: render \"someone\"."`
+	Kind          string        `json:"kind" enum:"created,status_changed,assignee_changed,parent_changed,label_added,label_removed,archived,unarchived,aspect_type_changed,field_changed,sprint_added,sprint_removed" doc:"What happened. sprint_added and sprint_removed (LAM-204) are ticket-only. Document entries are only created, archived, unarchived, aspect_type_changed and field_changed."`
+	Field         *string       `json:"field" nullable:"true" doc:"Only for field_changed: ticket - title, description or milestone; document - title or fields."`
+	SummaryBefore *string       `json:"summary_before" nullable:"true" doc:"The value before the change; null for none. status_changed, assignee_changed, parent_changed (the epic), label_removed, aspect_type_changed and milestone carry the id of the thing, so they stay true after a rename. sprint_removed carries the sprint id here. title and description carry the text, cut to 200 characters. A document's fields carry the sorted ids of the fields that had a value."`
+	SummaryAfter  *string       `json:"summary_after" nullable:"true" doc:"The value after the change, in the same form. label_added carries the label id here, sprint_added the sprint id."`
+	NameBefore    *string       `json:"name_before" nullable:"true" doc:"For status_changed the name of the status in summary_before, for sprint_removed the name of the sprint, as it was when the change happened (a later rename does not change it). Null for other kinds, for no status, and for old entries whose status was already deleted before names were stored."`
+	NameAfter     *string       `json:"name_after" nullable:"true" doc:"For status_changed the name of the status in summary_after, for sprint_added the name of the sprint, in the same form."`
+	ViaToken      *viaTokenBody `json:"via_token" doc:"The API token the write was made with (LFW-109), or null for a write made in a browser or app session, and for writes made before tokens were recorded. A token acts as its owner, so the account is the same either way: this is what tells a change an agent made with a person's own token from one the person made by hand."`
+	CreatedAt     time.Time     `json:"created_at"`
 }
 
 func asActivityBody(e activity.Entry) activityBody {
@@ -54,6 +91,7 @@ func asActivityBody(e activity.Entry) activityBody {
 		SummaryAfter:  e.After,
 		NameBefore:    e.BeforeName,
 		NameAfter:     e.AfterName,
+		ViaToken:      asViaToken(e.ViaTokenID, e.ViaTokenLabel),
 		CreatedAt:     e.CreatedAt.UTC(),
 	}
 }

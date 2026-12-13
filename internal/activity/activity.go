@@ -37,6 +37,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/auth"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/filter"
 
 	"github.com/jackc/pgx/v5"
@@ -81,6 +82,8 @@ const maxSummaryChars = 200
 ┃      Before, After    *string    summary_before / summary_after
 ┃      BeforeName,      *string    status_changed, sprint_added, sprint_removed: the name at the time
 ┃      AfterName
+┃      ViaTokenID,      *string    the API token the change was made with (LFW-109); set by
+┃      ViaTokenLabel               Record from the request context, nil for a session write
 ┣━ created by ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ┃      the writers; Record fills ID and CreatedAt
 */
@@ -95,7 +98,12 @@ type Entry struct {
 	After      *string
 	BeforeName *string
 	AfterName  *string
-	CreatedAt  time.Time
+	// ViaTokenID and ViaTokenLabel name the API token the change was made with (LFW-109).
+	// Record takes them from the request's identity; both nil for a session write. The id
+	// goes nil when the token row is deleted, the label stays.
+	ViaTokenID    *string
+	ViaTokenLabel *string
+	CreatedAt     time.Time
 }
 
 // EntityType says whether the entry is about a ticket or a document.
@@ -135,12 +143,20 @@ type Tx interface {
 
 // Record is the only INSERT into activity. It takes the transaction rather than a pool
 // because that is the whole point: the entry commits with the change or not at all.
+//
+// The token, if the write was made with one, comes from ctx (auth.Via) rather than from
+// every writer's signature: the writers already pass the request's context down, and a
+// token is a property of the request, not of the change.
 func Record(ctx context.Context, tx Tx, e Entry) (Entry, error) {
+	e.ViaTokenID, e.ViaTokenLabel = auth.Via(ctx)
+
 	err := tx.QueryRow(ctx,
-		`INSERT INTO activity (ticket_id, document_id, actor_id, kind, field, summary_before, summary_after, name_before, name_after)
-		 VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7, $8, $9)
+		`INSERT INTO activity (ticket_id, document_id, actor_id, kind, field, summary_before, summary_after, name_before, name_after,
+		                       via_token_id, via_token_label)
+		 VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7, $8, $9, $10::uuid, $11)
 		 RETURNING id::text, created_at`,
 		e.TicketID, e.DocumentID, e.ActorID, e.Kind, e.Field, e.Before, e.After, e.BeforeName, e.AfterName,
+		e.ViaTokenID, e.ViaTokenLabel,
 	).Scan(&e.ID, &e.CreatedAt)
 	if err != nil {
 		return Entry{}, fmt.Errorf("activity: record %s: %w", e.Kind, err)
@@ -299,7 +315,8 @@ func (s *Service) List(ctx context.Context, p ListParams) (Page, error) {
 
 	rows, err := s.pool.Query(ctx,
 		`SELECT a.id::text, a.ticket_id::text, a.document_id::text, a.actor_id::text, a.kind,
-		        a.field, a.summary_before, a.summary_after, a.name_before, a.name_after, a.created_at, `+strings.Join(plan.Keys, ", ")+`
+		        a.field, a.summary_before, a.summary_after, a.name_before, a.name_after,
+		        a.via_token_id::text, a.via_token_label, a.created_at, `+strings.Join(plan.Keys, ", ")+`
 		   FROM activity a
 		  WHERE `+column+` = $1::uuid AND (`+plan.Where+`) `+plan.Order+` LIMIT $`+strconv.Itoa(len(args)),
 		args...)
@@ -318,7 +335,7 @@ func (s *Service) List(ctx context.Context, p ListParams) (Page, error) {
 			key = make([]*string, len(plan.Keys))
 		)
 		dest := []any{&e.ID, &e.TicketID, &e.DocumentID, &e.ActorID, &e.Kind,
-			&e.Field, &e.Before, &e.After, &e.BeforeName, &e.AfterName, &e.CreatedAt}
+			&e.Field, &e.Before, &e.After, &e.BeforeName, &e.AfterName, &e.ViaTokenID, &e.ViaTokenLabel, &e.CreatedAt}
 		for i := range key {
 			dest = append(dest, &key[i])
 		}

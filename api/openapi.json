@@ -5,7 +5,7 @@
         "additionalProperties": false,
         "properties": {
           "actor_id": {
-            "description": "The account that made the change; a token acts as its owner. Null when the account has been deleted or the write had none: render \"someone\".",
+            "description": "The account that made the change; a token acts as its owner (via_token says which token). Null when the account has been deleted or the write had none: render \"someone\".",
             "type": [
               "string",
               "null"
@@ -81,6 +81,32 @@
               "string",
               "null"
             ]
+          },
+          "via_token": {
+            "additionalProperties": false,
+            "description": "The API token the write was made with (LFW-109), or null for a write made in a browser or app session, and for writes made before tokens were recorded. A token acts as its owner, so the account is the same either way: this is what tells a change an agent made with a person's own token from one the person made by hand.",
+            "properties": {
+              "id": {
+                "description": "The token's id, as in POST /api/v1/auth/tokens/list. Null once the token row itself is gone (its account was deleted); the label stays.",
+                "format": "uuid",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "label": {
+                "description": "The token's label when the write was made. A copy: it stays after the token is revoked or deleted.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "label"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           }
         },
         "required": [
@@ -94,6 +120,7 @@
           "summary_after",
           "name_before",
           "name_after",
+          "via_token",
           "created_at"
         ],
         "type": "object"
@@ -813,6 +840,32 @@
             "description": "When the row last changed: its body, or for a review request also its review_status. Not an edit marker; use edited_at.",
             "format": "date-time",
             "type": "string"
+          },
+          "via_token": {
+            "additionalProperties": false,
+            "description": "The API token the comment was created with (LFW-109), or null for a write made in a browser or app session, and for writes made before tokens were recorded. A token acts as its owner, so the account is the same either way: this is what tells a change an agent made with a person's own token from one the person made by hand. An edit does not change it.",
+            "properties": {
+              "id": {
+                "description": "The token's id, as in POST /api/v1/auth/tokens/list. Null once the token row itself is gone (its account was deleted); the label stays.",
+                "format": "uuid",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "label": {
+                "description": "The token's label when the write was made. A copy: it stays after the token is revoked or deleted.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "label"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           }
         },
         "required": [
@@ -827,7 +880,8 @@
           "review_status",
           "created_at",
           "updated_at",
-          "edited_at"
+          "edited_at",
+          "via_token"
         ],
         "type": "object"
       },
@@ -4334,6 +4388,32 @@
             "description": "When the body or the review_status last changed (or it went stale). Not an edit marker: use edited_at.",
             "format": "date-time",
             "type": "string"
+          },
+          "via_token": {
+            "additionalProperties": false,
+            "description": "The API token the request was created with (LFW-109), or null for a write made in a browser or app session, and for writes made before tokens were recorded. A token acts as its owner, so the account is the same either way: this is what tells a change an agent made with a person's own token from one the person made by hand. An edit does not change it.",
+            "properties": {
+              "id": {
+                "description": "The token's id, as in POST /api/v1/auth/tokens/list. Null once the token row itself is gone (its account was deleted); the label stays.",
+                "format": "uuid",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "label": {
+                "description": "The token's label when the write was made. A copy: it stays after the token is revoked or deleted.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "label"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           }
         },
         "required": [
@@ -4353,7 +4433,8 @@
           "edited_at",
           "decided_by",
           "decided_at",
-          "decision_note"
+          "decision_note",
+          "via_token"
         ],
         "type": "object"
       },

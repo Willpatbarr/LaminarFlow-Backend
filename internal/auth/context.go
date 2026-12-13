@@ -4,6 +4,7 @@
 ╠═ declares ════════════════════════════════════════════════════════════════════════════
 ║      NewContext     func
 ║      FromContext    func
+║      Via            func
 ╠═ reached from ════════════════════════════════════════════════════════════════════════
 ║      internal/api middleware  →  writes
 ║      every authenticated handler  →  reads
@@ -48,4 +49,30 @@ func NewContext(ctx context.Context, id Identity) context.Context {
 func FromContext(ctx context.Context) (Identity, bool) {
 	id, ok := ctx.Value(contextKey{}).(Identity)
 	return id, ok
+}
+
+/*
+┌─ auth ──────────────────────────────────────────
+│  the API token a request was made with, if any
+├─ in ────────────────────────────────────────────
+│      ctx    context.Context
+├─ out ───────────────────────────────────────────
+│      id, label    *string    both nil for a session or no identity
+├─ example ───────────────────────────────────────
+│      token request    →  "5d1f…", "CI deploy key"
+│      browser session  →  nil, nil
+*/
+
+// Via is what internal/activity and internal/comment store as via_token_id and
+// via_token_label (LFW-109): which token made a write, so a change an agent made with a
+// person's own token can be told apart from one the person made by hand. Only the id and
+// the label, never the prefix or any part of the secret.
+func Via(ctx context.Context) (id, label *string) {
+	who, ok := FromContext(ctx)
+	if !ok || who.TokenID == "" {
+		return nil, nil
+	}
+	tid, tlabel := who.TokenID, who.TokenLabel
+
+	return &tid, &tlabel
 }
