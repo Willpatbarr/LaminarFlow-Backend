@@ -95,3 +95,55 @@ func TestAnAgentRenamesAProjectAndItsTicketIDs(t *testing.T) {
 		t.Errorf("taken letters: %s", text)
 	}
 }
+
+// LFS-86: a project's saved views go with it, every owner's, shared or private, where they
+// used to be widened to the team and went on showing another project's tickets. A team-wide
+// view and another project's views stay. Saved views have no realtime events, so the only
+// frame is project.deleted, which tells a client to drop what hung off the project.
+func TestDeletingAProjectDeletesItsSavedViews(t *testing.T) {
+	f := newFeed(t)
+	other := createProject(t, f.mux, f.willC, f.project.TeamID, "Other")
+
+	mine := f.view(t, f.willC, map[string]any{"project_id": f.project.ID, "name": "Core shared", "is_shared": true})
+	private := f.view(t, f.sarahC, map[string]any{"project_id": f.project.ID, "name": "Core private"})
+	teamWide := f.view(t, f.willC, map[string]any{"name": "Team wide", "is_shared": true})
+	elsewhere := f.view(t, f.sarahC, map[string]any{"project_id": other.ID, "name": "Other private"})
+
+	exists := func(id string) bool {
+		t.Helper()
+		var n int
+		if err := f.pool.QueryRow(testCtx(t), `SELECT count(*) FROM saved_view WHERE id = $1::uuid`, id).Scan(&n); err != nil {
+			t.Fatalf("count view: %v", err)
+		}
+		return n == 1
+	}
+
+	ws := f.open(t, f.cookie(f.sarahC))
+	if rec := call(t, f.mux, http.MethodDelete, V1+"/projects/"+f.project.ID, nil, f.willC); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete: %d - %.300s", rec.Code, rec.Body)
+	}
+
+	for name, id := range map[string]string{"will's shared view": mine.ID, "sarah's private view": private.ID} {
+		if exists(id) {
+			t.Errorf("%s of the deleted project survived", name)
+		}
+	}
+	if rec := call(t, f.mux, http.MethodGet, V1+"/saved-views/"+mine.ID, nil, f.willC); rec.Code != http.StatusNotFound {
+		t.Errorf("GET the deleted project's view: %d, want 404", rec.Code)
+	}
+	for name, id := range map[string]string{"the team-wide view": teamWide.ID, "another project's view": elsewhere.ID} {
+		if !exists(id) {
+			t.Errorf("%s was deleted with the project", name)
+		}
+	}
+	var kept viewWire
+	decode(t, call(t, f.mux, http.MethodGet, V1+"/saved-views/"+elsewhere.ID, nil, f.sarahC), &kept)
+	if kept.ProjectID == nil || *kept.ProjectID != other.ID {
+		t.Errorf("another project's view changed: %+v", kept)
+	}
+
+	if ev := readEvent(t, ws); ev.Type != realtime.ProjectDeleted || ev.ProjectID != f.project.ID {
+		t.Errorf("event = %+v, want project.deleted", ev)
+	}
+	quiet(t, ws)
+}

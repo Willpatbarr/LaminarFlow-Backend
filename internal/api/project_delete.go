@@ -33,8 +33,9 @@ func registerProjectDelete(api huma.API, svc *project.Service, documents *docume
 		Method:      http.MethodDelete,
 		Path:        V1 + "/projects/{id}",
 		Summary:     "Delete a project and its tickets, for good",
-		Description: "Its tickets (archived ones too, with their comments, files and history), epics, sprints, milestones, boards and document " +
-			"folders go with it, and nothing but a backup brings them back. Its documents are kept: they move to the project's team. " +
+		Description: "Its tickets (archived ones too, with their comments, files and history), epics, sprints, milestones, boards, document " +
+			"folders and saved views (everyone's, shared or private; team-wide views stay) go with it, and nothing but a backup brings them back. " +
+			"Its documents are kept: they move to the project's team. " +
 			"Each document moved is announced as `document.updated`, then the project as `project.deleted`.",
 		Metadata: needs(auth.ProjectWrite),
 	}, func(ctx context.Context, in *projectInput) (*struct{}, error) {
