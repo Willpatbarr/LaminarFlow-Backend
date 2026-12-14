@@ -9197,7 +9197,7 @@
     },
     "/api/v1/projects/{id}": {
       "delete": {
-        "description": "Its tickets (archived ones too, with their comments, files and history), epics, sprints, milestones, boards and document folders go with it, and nothing but a backup brings them back. Its documents are kept: they move to the project's team. Each document moved is announced as `document.updated`, then the project as `project.deleted`.",
+        "description": "Its tickets (archived ones too, with their comments, files and history), epics, sprints, milestones, boards, document folders and saved views (everyone's, shared or private; team-wide views stay) go with it, and nothing but a backup brings them back. Its documents are kept: they move to the project's team. Each document moved is announced as `document.updated`, then the project as `project.deleted`.",
         "operationId": "delete-project",
         "parameters": [
           {

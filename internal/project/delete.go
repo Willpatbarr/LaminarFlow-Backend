@@ -32,7 +32,8 @@ import (
 */
 
 // Delete takes the project's tickets (with their comments and history), epics, sprints,
-// milestones, boards and folders with it: each hangs off the project by a CASCADE. There
+// milestones, boards, folders and saved views (LFS-86, 0057) with it: each hangs off the
+// project by a CASCADE. There
 // is no undo but a backup, which is why a person is asked to type the name first, and why
 // no MCP tool does this.
 //

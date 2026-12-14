@@ -276,35 +276,39 @@ func TestSavedViewConstraints(t *testing.T) {
 		wantPgError(t, err, foreignKeyViolation, "a board from a sibling project")
 	})
 
-	// LAM-50 step 1: deleting a project widens the view rather than
-	// destroying it. The column-list SET NULL is what makes that possible -
-	// a bare one would try to null the NOT NULL team_id and fail.
-	t.Run("deleting a project widens a list view to its team", func(t *testing.T) {
-		team, project := newTeamProject(t, "project-set-null")
+	// LFS-86 (0057): deleting a project deletes its views, where 0027 widened
+	// them to the team and the old name went on to show another project's
+	// tickets. A sibling project's view and a team-wide one are untouched.
+	t.Run("deleting a project deletes its list views and nothing else", func(t *testing.T) {
+		team, project := newTeamProject(t, "project-cascade")
+		sibling := newProjectIn(t, team, "Borealis")
 
-		var view string
-		if err := pool.QueryRow(ctx,
-			`INSERT INTO saved_view (team_id, project_id, name, layout)
-             VALUES ($1::uuid, $2::uuid, 'Project work', 'list') RETURNING id::text`, team, project,
-		).Scan(&view); err != nil {
-			t.Fatalf("create the view: %v", err)
+		listIn := func(projectID, name string) string {
+			var view string
+			if err := pool.QueryRow(ctx,
+				`INSERT INTO saved_view (team_id, project_id, name, layout)
+             VALUES ($1::uuid, $2::uuid, $3, 'list') RETURNING id::text`, team, projectID, name,
+			).Scan(&view); err != nil {
+				t.Fatalf("create the view %s: %v", name, err)
+			}
+			return view
 		}
+		view := listIn(project, "Project work")
+		siblingView := listIn(sibling, "Borealis work")
+		teamWide := newListView(t, team, "Team work")
+
 		if _, err := pool.Exec(ctx, `DELETE FROM project WHERE id = $1::uuid`, project); err != nil {
 			t.Fatalf("delete the project: %v", err)
 		}
 
-		var gotProject, gotTeam *string
-		if err := pool.QueryRow(ctx,
-			`SELECT project_id::text, team_id::text FROM saved_view WHERE id = $1::uuid`, view,
-		).Scan(&gotProject, &gotTeam); err != nil {
-			t.Fatalf("read the view back: %v", err)
+		if viewExists(t, view) {
+			t.Error("a list view survived its project")
 		}
-		if gotProject != nil {
-			t.Errorf("view still points at project %v after it was deleted", *gotProject)
+		if !viewExists(t, siblingView) {
+			t.Error("deleting a project deleted another project's view")
 		}
-		if gotTeam == nil || *gotTeam != team {
-			t.Errorf("view team_id = %v, want %s - the column-list SET NULL must leave it alone",
-				gotTeam, team)
+		if !viewExists(t, teamWide) {
+			t.Error("deleting a project deleted a team-wide view")
 		}
 	})
 
@@ -335,7 +339,7 @@ func TestSavedViewConstraints(t *testing.T) {
 	})
 
 	// Both delete paths meet: the project's CASCADE reaches board, which
-	// cascades to the view, while SET NULL (project_id) fires against the
+	// cascades to the view, while the project's own CASCADE (0057) reaches the
 	// same row. Nothing should complain.
 	t.Run("deleting a project takes its board views with it", func(t *testing.T) {
 		team, project := newTeamProject(t, "project-board-cascade")
