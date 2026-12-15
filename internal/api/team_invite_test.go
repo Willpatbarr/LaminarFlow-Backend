@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -389,5 +390,55 @@ func expectSilence(t *testing.T, c *websocket.Conn) {
 
 	if _, data, err := c.Read(ctx); err == nil {
 		t.Errorf("expected nothing on this socket, got %s", data)
+	}
+}
+
+// The members list is the caller and the people who share a team with them; the `team`
+// filter narrows it to one team, and a team the caller is not in names nobody.
+func TestTheMembersListIsTeammates(t *testing.T) {
+	mux, _ := registrationMux(t, false)
+	will, willC := registerNamed(t, mux, "will@example.com", "Will Barr")
+	sarah, sarahC := registerNamed(t, mux, "sarah@example.com", "Sarah Okafor")
+	carol, carolC := registerNamed(t, mux, "carol@example.com", "Carol Diaz")
+	ours := createTeam(t, mux, willC, will.WorkspaceID, "Ours")
+	theirs := createTeam(t, mux, carolC, carol.WorkspaceID, "Theirs")
+	joinTeam(t, mux, willC, ours.ID, sarahC)
+
+	ids := func(cookie string, body map[string]any) []string {
+		t.Helper()
+		rec := call(t, mux, http.MethodPost, V1+"/members/list", body, cookie)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("members: %d %s", rec.Code, rec.Body)
+		}
+		var page pageWire[struct {
+			AccountID string `json:"account_id"`
+		}]
+		decode(t, rec, &page)
+		var out []string
+		for _, m := range page.Items {
+			out = append(out, m.AccountID)
+		}
+		sort.Strings(out)
+		return out
+	}
+	want := func(accounts ...string) []string {
+		sort.Strings(accounts)
+		return accounts
+	}
+	team := func(id string) map[string]any {
+		return map[string]any{"filter": map[string]any{"op": "and", "conditions": []any{map[string]any{"field": "team", "op": "eq", "value": id}}}}
+	}
+
+	if got := ids(willC, map[string]any{}); strings.Join(got, ",") != strings.Join(want(will.AccountID, sarah.AccountID), ",") {
+		t.Errorf("will's members = %v, want will and sarah", got)
+	}
+	if got := ids(carolC, map[string]any{}); strings.Join(got, ",") != carol.AccountID {
+		t.Errorf("carol's members = %v, want carol alone", got)
+	}
+	if got := ids(willC, team(ours.ID)); len(got) != 2 {
+		t.Errorf("will's members of Ours = %v, want two", got)
+	}
+	if got := ids(willC, team(theirs.ID)); len(got) != 0 {
+		t.Errorf("will's members of a team he is not in = %v, want none", got)
 	}
 }

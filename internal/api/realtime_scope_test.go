@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/auth"
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/realtime"
 )
 
 // LAM-129. The change feed filters events by the token's scopes.
@@ -152,5 +153,44 @@ func TestATokenOnlyReceivesEventsItsScopesCover(t *testing.T) {
 	defer cancel()
 	if _, data, err := teamTok.Read(ctx); err == nil {
 		t.Errorf("team:read token received %s for a ticket write", data)
+	}
+}
+
+// ADR 0009. eventAudience is exhaustive over the event types, like eventPermission: a type
+// added to internal/realtime with no row reaches nobody, which is safe but silent, so the
+// test says so first. Only the two one-account events may name nothing.
+func TestEveryEventTypeHasAnAudience(t *testing.T) {
+	seen := map[string]bool{}
+	for _, typ := range realtimeEventTypes(t) {
+		seen[typ] = true
+
+		scope, ok := eventAudience[typ]
+		if !ok {
+			t.Errorf("event type %q has no row in eventAudience (internal/api/realtime.go): say whose team it is about", typ)
+			continue
+		}
+
+		// A comment or activity entry has a ticket or a document, a link has both.
+		named := false
+		for _, ev := range []realtime.Event{
+			{Type: typ, TeamID: "t", ProjectID: "p", TicketID: "k", DocumentID: "d"},
+			{Type: typ, TeamID: "t", ProjectID: "p", TicketID: "k"},
+			{Type: typ, TeamID: "t", ProjectID: "p", DocumentID: "d"},
+		} {
+			named = named || !scope(ev).IsZero()
+		}
+		oneAccount := typ == realtime.DashboardUpdated || typ == realtime.TeamJoined
+		if named == oneAccount {
+			t.Errorf("event type %q: names a subject = %v; only dashboard.updated and team.joined may name nobody", typ, named)
+		}
+		if !scope(realtime.Event{Type: typ}).IsZero() {
+			t.Errorf("event type %q names a subject when the event carries no ids: it must reach nobody", typ)
+		}
+	}
+
+	for typ := range eventAudience {
+		if !seen[typ] {
+			t.Errorf("eventAudience has %q, which is not an event type in internal/realtime", typ)
+		}
 	}
 }

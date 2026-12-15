@@ -35,10 +35,11 @@ like this?" and the answer is not in the code:
 | [1](0001-write-path-enforcement.md) | Write-path enforcement for the document blob and the search index | Accepted |
 | [2](0002-deployment-packaging.md) | Deployment packaging: one image, no shell, frontend embedded | Accepted |
 | [3](0003-api-versioning.md) | API versioning — what v1 promises, and what breaks it | Accepted |
-| [4](0004-registration-single-workspace.md) | Registration in a single-workspace model: join the workspace, no approval step yet | Accepted |
-| [5](0005-in-process-change-feed.md) | The change feed: one in-process hub, best-effort delivery, re-list on reconnect, no broker | Accepted |
+| [4](0004-registration-single-workspace.md) | Registration in a single-workspace model: join the workspace, no approval step yet | Accepted; §1 "reads everything" superseded by 9 |
+| [5](0005-in-process-change-feed.md) | The change feed: one in-process hub, best-effort delivery, re-list on reconnect, no broker | Accepted; §5 superseded by 9 |
 | [6](0006-document-body-markdown.md) | Documents are edited in TipTap and stored as Markdown strings; internal links are `lf://` URLs | Accepted |
 | [7](0007-file-storage-behind-an-interface.md) | File storage: bytes behind an interface, on a local folder first | Accepted |
 | [8](0008-mcp-endpoint.md) | An MCP endpoint in the backend: stateless Streamable HTTP, bearer tokens, tools filtered by scope, writes through the REST write path | Accepted |
+| [9](0009-team-membership-and-invite-codes.md) | Team membership is the access rule; teams are joined by invite code | Accepted |
 
 [nygard]: https://github.com/joelparkerhenderson/architecture-decision-record/blob/main/locales/en/templates/decision-record-template-by-michael-nygard/index.md

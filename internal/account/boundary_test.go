@@ -67,6 +67,7 @@ func TestNoMembershipSQLOutsideThisPackage(t *testing.T) {
 		Owner:    "account",
 		Tables:   []string{"workspace_member", "team_member"},
 		Readers:  []string{"export"},
-		Fixtures: []string{"api", "aspect", "attachment", "board", "comment", "document", "epic", "export", "label", "milestone", "migrate", "project", "realtime", "savedview", "search", "setting", "sprint", "team", "ticket"},
+		// The packages whose tests make a member, a teammate or an outsider by hand.
+		Fixtures: []string{"api", "aspect", "document", "migrate", "search", "setting", "team", "ticket"},
 	})
 }

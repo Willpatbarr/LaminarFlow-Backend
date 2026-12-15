@@ -486,3 +486,88 @@ func TestFieldUsageCountsDocumentsHoldingTheKey(t *testing.T) {
 		}
 	}
 }
+
+// ADR 0009. A document with no team and no project is its creator's and their teammates':
+// someone who shares a team of the workspace with the creator sees it, someone who does not
+// - a workspace owner included - does not. With no creator (written by server code, or the
+// creator deleted) only a workspace owner sees it.
+func TestADocumentWithNoTeamFollowsItsCreator(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	ws := defaultWorkspace(t, pool)
+	svc := NewService(pool)
+
+	creator := member(t, pool, ws, "nt-creator@example.com")
+	mate := member(t, pool, ws, "nt-mate@example.com")
+	stranger := member(t, pool, ws, "nt-stranger@example.com")
+	owner := member(t, pool, ws, "nt-owner@example.com")
+	if _, err := pool.Exec(ctx, `UPDATE workspace_member SET role = 'owner' WHERE account_id = $1::uuid`, owner); err != nil {
+		t.Fatalf("owner: %v", err)
+	}
+
+	team := func(name string, members ...string) string {
+		t.Helper()
+		var id string
+		if err := pool.QueryRow(ctx, `INSERT INTO team (workspace_id, name) VALUES ($1::uuid, $2) RETURNING id::text`, ws, name).Scan(&id); err != nil {
+			t.Fatalf("team: %v", err)
+		}
+		for _, m := range members {
+			joinTeam(t, pool, id, m)
+		}
+		return id
+	}
+	team("NT shared", creator, mate)
+	team("NT elsewhere", stranger, owner)
+
+	mine, err := svc.Write(ctx, SaveParams{AccountID: creator, Title: "mine", Body: map[string]any{ContentKey: "x"}})
+	if err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	orphan, err := svc.Write(ctx, SaveParams{WorkspaceID: ws, Title: "nobody's", Body: map[string]any{ContentKey: "y"}})
+	if err != nil {
+		t.Fatalf("server write: %v", err)
+	}
+
+	sees := func(who, id string) bool {
+		t.Helper()
+		_, err := svc.Get(ctx, who, id)
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			t.Fatalf("get: %v", err)
+		}
+		return err == nil
+	}
+	for _, tc := range []struct {
+		who, doc, why string
+		want          bool
+	}{
+		{creator, mine.ID, "its creator", true},
+		{mate, mine.ID, "a teammate of its creator", true},
+		{stranger, mine.ID, "a workspace member who shares no team with the creator", false},
+		{owner, mine.ID, "a workspace owner who shares no team with the creator", false},
+		{owner, orphan.ID, "a workspace owner, when there is no creator", true},
+		{creator, orphan.ID, "anyone else, when there is no creator", false},
+	} {
+		if got := sees(tc.who, tc.doc); got != tc.want {
+			t.Errorf("%s sees it = %v, want %v", tc.why, got, tc.want)
+		}
+	}
+
+	// The same rule on a write, and on a list.
+	if _, err := svc.Archive(ctx, stranger, mine.ID, nil); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a stranger archiving it: %v, want ErrNotFound", err)
+	}
+	page, err := svc.List(ctx, mate, ListParams{})
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	found := false
+	for _, d := range page.Documents {
+		found = found || d.ID == mine.ID
+		if d.ID == orphan.ID {
+			t.Error("the teammate's list holds the creator-less document")
+		}
+	}
+	if !found {
+		t.Error("the teammate's list does not hold the creator's document")
+	}
+}
