@@ -74,6 +74,8 @@ func newEditors(t *testing.T) editors {
 
 	team := createTeam(t, mux, e.willC, e.will.WorkspaceID, "Platform")
 	project := createProject(t, mux, e.willC, team.ID, "Core")
+	// ADR 0009: two editors of one ticket are teammates, through the invite code.
+	joinTeam(t, mux, e.willC, team.ID, e.sarahC)
 
 	rec := call(t, mux, http.MethodPost, V1+"/tickets", map[string]any{
 		"project_id": project.ID, "title": "Fix login", "description": "why it matters",

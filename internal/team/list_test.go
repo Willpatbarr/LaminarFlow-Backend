@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Willpatbarr/LaminarFlow-Backend/internal/account"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/filter"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/project"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/team"
@@ -235,9 +234,14 @@ func TestAnAccountWithNoMembershipSeesNoTeams(t *testing.T) {
 	w := newWorld(t)
 	w.newTeam(t, "Mine")
 
+	// ADR 0009: team_member is what the list reads, so both memberships go.
 	if _, err := w.pool.Exec(context.Background(),
 		`DELETE FROM workspace_member WHERE account_id = $1::uuid`, w.member); err != nil {
 		t.Fatalf("remove membership: %v", err)
+	}
+	if _, err := w.pool.Exec(context.Background(),
+		`DELETE FROM team_member WHERE account_id = $1::uuid`, w.member); err != nil {
+		t.Fatalf("remove team membership: %v", err)
 	}
 
 	if page := w.listTeams(t, w.member, team.ListParams{}); len(page.Teams) != 0 {
@@ -245,60 +249,40 @@ func TestAnAccountWithNoMembershipSeesNoTeams(t *testing.T) {
 	}
 }
 
-// With two memberships the list follows the one `me` reports - the oldest - and the
-// other workspace's teams stay out. ADR 0004 promised the two could not disagree; this
-// is the test that lets that sentence stay true for the list.
-func TestWithTwoMembershipsTheListFollowsTheWorkspaceMeReports(t *testing.T) {
+// ADR 0009. The list is the teams the caller is a member of - not the workspace's. A team
+// of the same workspace the caller is not in stays out until the caller joins it, and
+// then it is listed with the caller's role.
+func TestTheListIsTheTeamsTheCallerIsIn(t *testing.T) {
 	w := newWorld(t)
 	ctx := context.Background()
 
 	home := w.newTeam(t, "Home")
-	away := w.outsiderTeam(t, "Away")
 
-	// The member joins the second workspace too. Dated explicitly: both inserts would
-	// otherwise share a transaction-start timestamp or differ by microseconds, and a
-	// test of "oldest" should not rest on a race.
-	older := time.Now().Add(-48 * time.Hour)
-	newer := time.Now().Add(-24 * time.Hour)
-
-	set := func(workspace string, at time.Time) {
-		t.Helper()
-		if _, err := w.pool.Exec(ctx,
-			`INSERT INTO workspace_member (workspace_id, account_id, role, created_at)
-			 VALUES ($1::uuid, $2::uuid, 'member', $3)
-			 ON CONFLICT (workspace_id, account_id) DO UPDATE SET created_at = $3`,
-			workspace, w.member, at); err != nil {
-			t.Fatalf("membership: %v", err)
-		}
+	// A teammate's team in the member's own workspace.
+	var neighbour string
+	if err := w.pool.QueryRow(ctx,
+		`INSERT INTO team (workspace_id, name) VALUES ($1::uuid, 'Neighbour') RETURNING id::text`,
+		w.workspace).Scan(&neighbour); err != nil {
+		t.Fatalf("team: %v", err)
 	}
 
-	accounts := account.NewService(w.pool)
+	page := w.listTeams(t, w.member, team.ListParams{})
+	if len(page.Teams) != 1 || page.Teams[0].ID != home.ID || page.Teams[0].MyRole != "owner" {
+		t.Fatalf("listed %v, want only Home, as its owner", page.Teams)
+	}
 
-	for _, tc := range []struct {
-		name         string
-		homeAt       time.Time
-		awayAt       time.Time
-		wantTeam     string
-		wantWorkpace string
-	}{
-		{"home is oldest", older, newer, home.ID, w.workspace},
-		{"away is oldest", newer, older, away.ID, w.otherWorkspace(t)},
-	} {
-		set(w.workspace, tc.homeAt)
-		set(w.otherWorkspace(t), tc.awayAt)
+	if _, err := w.pool.Exec(ctx,
+		`INSERT INTO team_member (team_id, account_id, role) VALUES ($1::uuid, $2::uuid, 'member')`,
+		neighbour, w.member); err != nil {
+		t.Fatalf("join: %v", err)
+	}
 
-		page := w.listTeams(t, w.member, team.ListParams{})
-		if len(page.Teams) != 1 || page.Teams[0].ID != tc.wantTeam {
-			t.Errorf("%s: listed %v, want only %s", tc.name, teamNames(page), tc.wantTeam)
-		}
-
-		profile, err := accounts.Profile(ctx, w.member)
-		if err != nil {
-			t.Fatalf("%s: profile: %v", tc.name, err)
-		}
-		if profile.WorkspaceID != tc.wantWorkpace || len(page.Teams) == 1 && page.Teams[0].WorkspaceID != profile.WorkspaceID {
-			t.Errorf("%s: me says %s, the list is in %v", tc.name, profile.WorkspaceID, page.Teams)
-		}
+	page = w.listTeams(t, w.member, team.ListParams{})
+	if got := teamNames(page); !equal(got, []string{"Home", "Neighbour"}) {
+		t.Fatalf("after joining, listed %v", got)
+	}
+	if page.Teams[1].MyRole != "member" {
+		t.Errorf("my_role on the joined team = %q, want member", page.Teams[1].MyRole)
 	}
 }
 
@@ -476,9 +460,14 @@ func TestAnAccountWithNoMembershipSeesNoProjects(t *testing.T) {
 	w := newWorld(t)
 	w.newProject(t, w.newTeam(t, "Mine").ID, "Core")
 
+	// ADR 0009: team_member is what the list reads, so both memberships go.
 	if _, err := w.pool.Exec(context.Background(),
 		`DELETE FROM workspace_member WHERE account_id = $1::uuid`, w.member); err != nil {
 		t.Fatalf("remove membership: %v", err)
+	}
+	if _, err := w.pool.Exec(context.Background(),
+		`DELETE FROM team_member WHERE account_id = $1::uuid`, w.member); err != nil {
+		t.Fatalf("remove team membership: %v", err)
 	}
 
 	if page := w.listProjects(t, w.member, project.ListParams{}); len(page.Projects) != 0 {
@@ -486,42 +475,37 @@ func TestAnAccountWithNoMembershipSeesNoProjects(t *testing.T) {
 	}
 }
 
-func TestWithTwoMembershipsTheProjectListFollowsTheWorkspaceMeReports(t *testing.T) {
+// ADR 0009. Projects follow the team: another team's project in the caller's own
+// workspace is not listed until the caller is in that team.
+func TestTheProjectListIsTheProjectsOfTheCallersTeams(t *testing.T) {
 	w := newWorld(t)
 	ctx := context.Background()
 
 	home := w.newProject(t, w.newTeam(t, "Home").ID, "Core")
-	awayTeam := w.outsiderTeam(t, "Away")
-	away, err := w.projects.Create(ctx, w.outsid, project.CreateParams{TeamID: awayTeam.ID, Name: "Core"})
-	if err != nil {
-		t.Fatalf("create away project: %v", err)
+
+	var neighbour, theirs string
+	if err := w.pool.QueryRow(ctx,
+		`INSERT INTO team (workspace_id, name) VALUES ($1::uuid, 'Neighbour') RETURNING id::text`,
+		w.workspace).Scan(&neighbour); err != nil {
+		t.Fatalf("team: %v", err)
+	}
+	if err := w.pool.QueryRow(ctx,
+		`INSERT INTO project (team_id, name) VALUES ($1::uuid, 'Theirs') RETURNING id::text`,
+		neighbour).Scan(&theirs); err != nil {
+		t.Fatalf("project: %v", err)
 	}
 
-	for _, tc := range []struct {
-		name   string
-		oldest string
-		other  string
-		want   string
-	}{
-		{"home is oldest", w.workspace, w.otherWorkspace(t), home.ID},
-		{"away is oldest", w.otherWorkspace(t), w.workspace, away.ID},
-	} {
-		for workspace, at := range map[string]time.Time{
-			tc.oldest: time.Now().Add(-48 * time.Hour),
-			tc.other:  time.Now().Add(-24 * time.Hour),
-		} {
-			if _, err := w.pool.Exec(ctx,
-				`INSERT INTO workspace_member (workspace_id, account_id, role, created_at)
-				 VALUES ($1::uuid, $2::uuid, 'member', $3)
-				 ON CONFLICT (workspace_id, account_id) DO UPDATE SET created_at = $3`,
-				workspace, w.member, at); err != nil {
-				t.Fatalf("membership: %v", err)
-			}
-		}
+	if ids := projectIDs(w.listProjects(t, w.member, project.ListParams{})); len(ids) != 1 || ids[0] != home.ID {
+		t.Fatalf("listed %v, want only %s", ids, home.ID)
+	}
 
-		if ids := projectIDs(w.listProjects(t, w.member, project.ListParams{})); len(ids) != 1 || ids[0] != tc.want {
-			t.Errorf("%s: listed %v, want only %s", tc.name, ids, tc.want)
-		}
+	if _, err := w.pool.Exec(ctx,
+		`INSERT INTO team_member (team_id, account_id, role) VALUES ($1::uuid, $2::uuid, 'member')`,
+		neighbour, w.member); err != nil {
+		t.Fatalf("join: %v", err)
+	}
+	if ids := projectIDs(w.listProjects(t, w.member, project.ListParams{})); len(ids) != 2 {
+		t.Errorf("after joining, listed %v, want both projects", ids)
 	}
 }
 

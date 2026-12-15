@@ -15,6 +15,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/account"
+
 	"github.com/jackc/pgx/v5"
 )
 
@@ -52,8 +54,7 @@ func (s *Service) Delete(ctx context.Context, accountID, id string, before ...fu
 		`SELECT p.id::text, p.team_id::text, p.name, coalesce(p.key, ''), p.created_at, p.updated_at
 		   FROM project p
 		   JOIN team tm ON tm.id = p.team_id
-		   JOIN workspace_member wm
-		        ON wm.workspace_id = tm.workspace_id AND wm.account_id = $2::uuid
+		   AND `+account.InTeam("tm.id", "$2::uuid")+`
 		  WHERE p.id = $1::uuid
 		    FOR UPDATE OF p`,
 		id, accountID,

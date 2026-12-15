@@ -33,6 +33,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/account"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/activity"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/search"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/textlimit"
@@ -79,11 +80,10 @@ const MaxIdempotencyKeyLength = 128
 //
 // An EXISTS rather than a join, so an UPDATE can carry the identical predicate a
 // SELECT does. Three hand-written copies would be three chances to omit it.
-const callerCanReach = `EXISTS (
+var callerCanReach = `EXISTS (
 	        SELECT 1 FROM project p
 	          JOIN team tm ON tm.id = p.team_id
-	          JOIN workspace_member wm
-	               ON wm.workspace_id = tm.workspace_id AND wm.account_id = $ACCOUNT::uuid
+	          AND ` + account.InTeam("tm.id", "$ACCOUNT::uuid") + `
 	         WHERE p.id = t.project_id)`
 
 // liveOnly is the archive predicate, also written once. 0029 explains why it exists;
@@ -343,8 +343,7 @@ func (s *Service) CreateIdempotent(ctx context.Context, accountID string, p Crea
 		        $8::uuid, $9::uuid, nullif($10::int, 0)
 		   FROM project p
 		   JOIN team tm ON tm.id = p.team_id
-		   JOIN workspace_member wm
-		        ON wm.workspace_id = tm.workspace_id AND wm.account_id = $6::uuid
+		   AND `+account.InTeam("tm.id", "$6::uuid")+`
 		  WHERE p.id = $1::uuid AND `+referencesValid("tm", "$4", "$5")+`
 		    AND `+hierarchyValid("p", "$8::uuid", "$9::uuid")+`
 		 ON CONFLICT (created_by, idempotency_key) WHERE idempotency_key IS NOT NULL

@@ -115,6 +115,11 @@ const (
 	// A dashboard event carries the dashboard in `dashboard`, and goes only to its owner's
 	// connections (PublishTo); see Event.
 	DashboardUpdated = "dashboard.updated"
+
+	// ADR 0009. team.joined goes only to the connections of the account that just joined a
+	// team, and carries TeamID and Team: it tells that client to list again, since every
+	// list it holds was made before it could see the team.
+	TeamJoined = "team.joined"
 )
 
 // helloFrame is the first frame on every connection. A socket that is open is not a
@@ -265,6 +270,15 @@ type Options struct {
 	WriteTimeout time.Duration
 }
 
+// Audience answers, for one event, which of the candidate accounts may see what it is
+// about. candidates are the distinct accounts with a connection that could receive it, so
+// the answer costs one lookup per event however many sockets are open. It is called after
+// the write committed, at send time, so a membership made a moment ago counts.
+type Audience func(ctx context.Context, ev Event, candidates []string) (map[string]bool, error)
+
+// audienceTimeout bounds the one lookup a publish makes, on the publishing request.
+const audienceTimeout = 5 * time.Second
+
 /*
 ┏━ Hub ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ┃  every open connection, by workspace, and the fan-out to them
@@ -275,7 +289,8 @@ type Options struct {
 ┣━ methods ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ┃      Serve(w, r, workspaceID, accountID, credentialID, allow)    →  error
 ┃      EndAccount(accountID, reason) · EndCredential(credentialID, reason)
-┃      Publish(workspaceID, Event)
+┃      SetAudience(Audience)
+┃      Publish(workspaceID, Event)           those the Audience admits
 ┃      PublishTo(workspaceID, accountID, Event)
 ┃      Connections(workspaceID)    →  int
 ┃      Close()
@@ -285,6 +300,11 @@ type Options struct {
 
 type Hub struct {
 	opts Options
+
+	// audience decides, per event, which of the connected accounts may see it (ADR 0009).
+	// Set once by the API layer, which knows what each event type is about; until it is
+	// set, or when it fails, a workspace-wide event reaches nobody (fail closed).
+	audience Audience
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -504,29 +524,81 @@ func (h *Hub) remove(c *conn) {
 	}
 }
 
+// SetAudience installs the per-event access check. Called once, while the API is built.
+func (h *Hub) SetAudience(a Audience) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	h.audience = a
+}
+
 /*
 ┌─ Hub ───────────────────────────────────────────
-│  sends one event to every connection in a workspace
+│  sends one event to every connection in a workspace that may see it
 ├─ in ────────────────────────────────────────────
 │      workspaceID    string
 │      ev             Event
 ├─ example ───────────────────────────────────────
-│      3 connections, 1 with a full queue  →  2 get it, 1 is dropped
+│      3 connections, 1 outside the team  →  2 get it
 */
 
-// Publish never blocks. A connection whose queue is full is dropped rather than waited
-// for: the client reconnects and lists, which closes any gap, and one stalled tab does
-// not hold up a write path or the other tabs.
+// Publish never blocks on a client. A connection whose queue is full is dropped rather than
+// waited for: the client reconnects and lists, which closes any gap, and one stalled tab
+// does not hold up a write path or the other tabs.
 //
-// The event is encoded once for all recipients. An event nobody is connected for costs
-// a map lookup, and the encode is skipped.
+// Who receives it is decided here, at send time (ADR 0009): the workspace's connections are
+// the candidates, and the Audience says which of their accounts may see what the event is
+// about - one lookup per event, not one per socket. An event whose audience cannot be
+// determined (no Audience, a lookup that fails, a type it does not know) reaches nobody.
+//
+// The event is encoded once for all recipients. An event nobody is connected for costs a
+// map lookup; the lookup and the encode are skipped.
 func (h *Hub) Publish(workspaceID string, ev Event) {
-	h.PublishTo(workspaceID, "", ev)
+	h.mu.RLock()
+	audience := h.audience
+	seen := map[string]bool{}
+	var candidates []string
+	for c := range h.conns[workspaceID] {
+		if !seen[c.account] {
+			seen[c.account] = true
+			candidates = append(candidates, c.account)
+		}
+	}
+	h.mu.RUnlock()
+
+	if len(candidates) == 0 || audience == nil {
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), audienceTimeout)
+	defer cancel()
+
+	allowed, err := audience(ctx, ev, candidates)
+	if err != nil {
+		log.Printf("realtime: audience of %s: %v; not delivered", ev.Type, err)
+		return
+	}
+	if len(allowed) == 0 {
+		return
+	}
+
+	h.deliver(workspaceID, ev, func(c *conn) bool { return allowed[c.account] })
 }
 
-// PublishTo is Publish for an event that is one account's business: it reaches only that
-// account's connections in the workspace, on every device. An empty account is everyone.
+// PublishTo is for an event that is one account's business (a dashboard, a team it just
+// joined): it reaches only that account's connections in the workspace, on every device,
+// and needs no audience lookup. An empty account reaches nobody.
 func (h *Hub) PublishTo(workspaceID, accountID string, ev Event) {
+	if accountID == "" {
+		return
+	}
+
+	h.deliver(workspaceID, ev, func(c *conn) bool { return c.account == accountID })
+}
+
+// deliver encodes ev once and queues it on every connection of the workspace that want
+// accepts and whose token may read the type.
+func (h *Hub) deliver(workspaceID string, ev Event, want func(*conn) bool) {
 	h.mu.RLock()
 	set := h.conns[workspaceID]
 	if len(set) == 0 {
@@ -545,7 +617,7 @@ func (h *Hub) PublishTo(workspaceID, accountID string, ev Event) {
 
 	var slow []*conn
 	for c := range set {
-		if accountID != "" && c.account != accountID {
+		if !want(c) {
 			continue
 		}
 		if c.allow != nil && !c.allow(ev.Type) {

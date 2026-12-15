@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/account"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/aspect"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/document"
 
@@ -33,6 +34,9 @@ var skipTables = map[string]bool{
 	"search_index":      true,
 	"session":           true,
 	"api_token":         true,
+	// An invite code grants a team to whoever holds it, so it is a credential too (ADR 0009):
+	// never in any export, the operator's included.
+	"team_invite_code": true,
 }
 
 // dropColumns are removed from a table that is exported. A password hash is a credential
@@ -42,20 +46,25 @@ var dropColumns = map[string][]string{
 	"document": {"body"}, // written to documents/<id>.md instead
 }
 
-// Scoping (LMRBE-57). The endpoint's export holds only what its caller can read over the
-// API: the rows of the workspaces the caller is a member of, private saved views only if
-// they are the caller's own, and the caller's own dashboard. Each table has a rule below,
-// a WHERE clause over the row `t` with $2 as the caller's account id. A table with no rule
-// is refused rather than copied whole, so a new table cannot leak by default: give it a
-// rule here when it is added. The operator's cmd/export (WriteAll) takes no caller and
-// copies every row of every workspace, as before.
-const (
+// Scoping (LMRBE-57, ADR 0009). The endpoint's export holds only what its caller can read
+// over the API: the rows of the teams the caller is a member of, the documents the
+// document rule lets them see, the people who share a team with them, private saved views
+// only if they are the caller's own, and the caller's own dashboard. Each table has a rule
+// below, a WHERE clause over the row `t` with $2 as the caller's account id. A table with
+// no rule is refused rather than copied whole, so a new table cannot leak by default: give
+// it a rule here when it is added. The operator's cmd/export (WriteAll) takes no caller
+// and copies every row of every workspace, as before - except skipTables.
+var (
 	inWorkspaces = `(SELECT wm.workspace_id FROM workspace_member wm WHERE wm.account_id = $2::uuid)`
-	inTeams      = `(SELECT tm.id FROM team tm WHERE tm.workspace_id IN ` + inWorkspaces + `)`
+	inTeams      = `(SELECT tm.id FROM team tm WHERE ` + account.InTeam("tm.id", "$2") + `)`
 	inProjects   = `(SELECT p.id FROM project p WHERE p.team_id IN ` + inTeams + `)`
 	inTickets    = `(SELECT tk.id FROM ticket tk WHERE tk.project_id IN ` + inProjects + `)`
-	inDocuments  = `(SELECT d.id FROM document d WHERE d.workspace_id IN ` + inWorkspaces + `)`
+	inDocuments  = `(SELECT d.id FROM document d WHERE ` + account.CanSeeDocument("d", "$2") + `)`
 	inComments   = `(SELECT c.id FROM comment c WHERE c.ticket_id IN ` + inTickets + ` OR c.document_id IN ` + inDocuments + `)`
+	// The people the members list shows: the caller, and whoever shares a team with them.
+	inPeople = `(SELECT m.account_id FROM workspace_member m
+	              WHERE m.workspace_id IN ` + inWorkspaces + `
+	                AND (m.account_id = $2::uuid OR ` + account.SharesTeam("m.account_id", "$2", "m.workspace_id") + `))`
 
 	byTeam          = `t.team_id IN ` + inTeams
 	byProject       = `t.project_id IN ` + inProjects
@@ -65,7 +74,7 @@ const (
 )
 
 var scopeRules = map[string]string{
-	"account":              `t.id IN (SELECT m.account_id FROM workspace_member m WHERE m.workspace_id IN ` + inWorkspaces + `)`,
+	"account":              `t.id IN ` + inPeople,
 	"activity":             byTicketOrDoc,
 	"aspect_type":          byTeam,
 	"aspect_type_field":    `t.aspect_type_id IN (SELECT a.id FROM aspect_type a WHERE a.team_id IN ` + inTeams + `)`,
@@ -76,7 +85,7 @@ var scopeRules = map[string]string{
 	"comment":              byTicketOrDoc,
 	"comment_reviewer":     `t.comment_id IN ` + inComments,
 	"dashboard":            byCallerAccount,
-	"document":             `t.workspace_id IN ` + inWorkspaces,
+	"document":             `t.id IN ` + inDocuments,
 	"document_folder":      byProject,
 	"epic":                 byProject,
 	"idempotency_key":      byCallerAccount,
@@ -88,15 +97,15 @@ var scopeRules = map[string]string{
 	"setting":              `(t.workspace_id IN ` + inWorkspaces + ` OR t.team_id IN ` + inTeams + `)`,
 	"sprint":               byProject,
 	"status":               byTeam,
-	"team":                 `t.workspace_id IN ` + inWorkspaces,
+	"team":                 `t.id IN ` + inTeams,
 	"team_member":          byTeam,
 	"ticket":               byProject,
 	"ticket_counter":       byProject,
-	"ticket_document":      byTicket,
+	"ticket_document":      `t.ticket_id IN ` + inTickets + ` AND t.document_id IN ` + inDocuments,
 	"ticket_label":         byTicket,
 	"ticket_sprint":        byTicket,
 	"workspace":            `t.id IN ` + inWorkspaces,
-	"workspace_member":     `t.workspace_id IN ` + inWorkspaces,
+	"workspace_member":     `t.workspace_id IN ` + inWorkspaces + ` AND t.account_id IN ` + inPeople,
 }
 
 // Manifest describes one export. It is the first thing to read and is written last, so

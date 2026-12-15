@@ -36,6 +36,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/account"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -63,11 +65,9 @@ var ErrFieldSetWrong = errors.New("aspect: reorder must name every field of the 
 // where a ticket reaches its team through a project. Same $ACCOUNT convention, and the
 // same reason - a named placeholder survives being dropped into statements whose other
 // parameters differ.
-const callerCanReach = `EXISTS (
+var callerCanReach = `EXISTS (
 	        SELECT 1 FROM team tm
-	          JOIN workspace_member wm
-	               ON wm.workspace_id = tm.workspace_id AND wm.account_id = $ACCOUNT::uuid
-	         WHERE tm.id = at.team_id)`
+	         WHERE ` + account.InTeam("tm.id", "$ACCOUNT::uuid") + ` AND tm.id = at.team_id)`
 
 /*
 ┏━ Type ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -134,7 +134,7 @@ type Field struct {
 ┃      RenameField(ctx, accountID, fieldID, label)   →  Field, error
 ┃      RemoveField(ctx, accountID, fieldID)          →  error
 ┃      Reorder(ctx, accountID, typeID, ids)          →  []Field, error
-┃      FieldIDs(ctx, workspaceID, typeID)            →  []string, error
+┃      FieldIDs(ctx, workspaceID, accountID, typeID) →  []string, error
 ┣━ created by ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ┃      NewService                  one per process
 */
@@ -178,9 +178,7 @@ func (s *Service) CreateType(ctx context.Context, accountID, teamID, name string
 		`INSERT INTO aspect_type (team_id, name)
 		 SELECT tm.id, $2
 		   FROM team tm
-		   JOIN workspace_member wm
-		        ON wm.workspace_id = tm.workspace_id AND wm.account_id = $3::uuid
-		  WHERE tm.id = $1::uuid
+		  WHERE `+account.InTeam("tm.id", "$3::uuid")+` AND tm.id = $1::uuid
 		 RETURNING id::text, team_id::text, name, created_at, updated_at`,
 		teamID, name, accountID,
 	).Scan(&t.ID, &t.TeamID, &t.Name, &t.CreatedAt, &t.UpdatedAt)
@@ -577,20 +575,22 @@ func (s *Service) Reorder(ctx context.Context, accountID, typeID string, fieldID
 // and may not SELECT these tables itself (boundary_test.go). It returns ids and nothing
 // else: a document stores a field's id and never its label.
 //
-// Scoped by workspace rather than by account, because the caller is a document write that
-// has already settled which workspace it is in - a type of any other workspace is
-// ErrNotFound, the same collapse Get makes.
+// Scoped by workspace, because the caller is a document write that has already settled
+// which workspace it is in, and by the writer's team membership when there is a writer
+// (ADR 0009): another team's type is ErrNotFound, the same collapse Get makes. An empty
+// accountID is server code, which is not scoped by person.
 //
 // The order is the rule "the first field" means: position, then label, then id. Position
 // is a hint and duplicates are legal (Field.Position), so label breaks the tie a person
 // can see and id breaks the one they cannot, which makes the order total.
-func (s *Service) FieldIDs(ctx context.Context, workspaceID, typeID string) ([]string, error) {
+func (s *Service) FieldIDs(ctx context.Context, workspaceID, accountID, typeID string) ([]string, error) {
 	var found bool
 	err := s.pool.QueryRow(ctx,
 		`SELECT true FROM aspect_type at
 		   JOIN team tm ON tm.id = at.team_id
-		  WHERE at.id = $1::uuid AND tm.workspace_id = $2::uuid`,
-		typeID, workspaceID,
+		  WHERE at.id = $1::uuid AND tm.workspace_id = $2::uuid
+		    AND ($3::uuid IS NULL OR `+account.InTeam("tm.id", "$3")+`)`,
+		typeID, workspaceID, nilIfEmpty(accountID),
 	).Scan(&found)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
@@ -745,4 +745,13 @@ func (s *Service) AllFields(ctx context.Context, tx pgx.Tx) (map[string][]Field,
 	}
 
 	return out, rows.Err()
+}
+
+// nilIfEmpty is SQL NULL for "", so an optional uuid argument can be absent.
+func nilIfEmpty(s string) *string {
+	if s == "" {
+		return nil
+	}
+
+	return &s
 }

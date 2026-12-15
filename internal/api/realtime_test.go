@@ -423,6 +423,8 @@ func newFeed(t *testing.T) feed {
 
 	team := createTeam(t, mux, f.willC, f.will.WorkspaceID, "Platform")
 	f.project = createProject(t, mux, f.willC, team.ID, "Core")
+	// ADR 0009: sarah is will's teammate, through the invite code; carol is elsewhere.
+	joinTeam(t, mux, f.willC, team.ID, f.sarahC)
 
 	return f
 }

@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"unicode/utf8"
 
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/account"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/textlimit"
 
 	"github.com/jackc/pgx/v5"
@@ -174,9 +175,7 @@ func (s *Service) Import(ctx context.Context, accountID, teamID string, p Portab
 	err = tx.QueryRow(ctx,
 		`SELECT EXISTS (
 		    SELECT 1 FROM team tm
-		      JOIN workspace_member wm
-		           ON wm.workspace_id = tm.workspace_id AND wm.account_id = $2::uuid
-		     WHERE tm.id = $1::uuid)`, teamID, accountID).Scan(&reachable)
+		     WHERE `+account.InTeam("tm.id", "$2::uuid")+` AND tm.id = $1::uuid)`, teamID, accountID).Scan(&reachable)
 	if err != nil {
 		return Type{}, fmt.Errorf("aspect: import scope: %w", err)
 	}

@@ -53,6 +53,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/account"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/filter"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/textlimit"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/ticket"
@@ -203,16 +204,12 @@ const Tiebreak = "sv.id"
 // DefaultSort is name, ascending: what a sidebar shows.
 var DefaultSort = []filter.Order{{Field: "name"}}
 
-// reach is the caller being in the workspace of the view's team. $ACCOUNT is replaced
+// reach is the caller being a member of the view's team (ADR 0009). $ACCOUNT is replaced
 // by expand.
-const reach = `EXISTS (
-	        SELECT 1 FROM team tm
-	          JOIN workspace_member wm
-	               ON wm.workspace_id = tm.workspace_id AND wm.account_id = $ACCOUNT::uuid
-	         WHERE tm.id = sv.team_id)`
+var reach = account.InTeam("sv.team_id", "$ACCOUNT::uuid")
 
 // visible is reach plus the private rule: a private view is its owner's alone.
-const visible = reach + ` AND (sv.is_shared OR sv.owner_account_id = $ACCOUNT::uuid)`
+var visible = reach + ` AND (sv.is_shared OR sv.owner_account_id = $ACCOUNT::uuid)`
 
 const columns = `sv.id::text, sv.team_id::text, sv.project_id::text, sv.board_id::text,
 	sv.owner_account_id::text, sv.name, sv.layout, sv.config, sv.is_shared, sv.created_at, sv.updated_at`
@@ -392,9 +389,7 @@ func (s *Service) Create(ctx context.Context, accountID string, p CreateParams) 
 	if err := s.pool.QueryRow(ctx,
 		`SELECT EXISTS (
 		     SELECT 1 FROM team tm
-		       JOIN workspace_member wm
-		            ON wm.workspace_id = tm.workspace_id AND wm.account_id = $2::uuid
-		      WHERE tm.id = $1::uuid)`, p.TeamID, accountID).Scan(&reachable); err != nil {
+		      WHERE `+account.InTeam("tm.id", "$2::uuid")+` AND tm.id = $1::uuid)`, p.TeamID, accountID).Scan(&reachable); err != nil {
 		return View{}, fmt.Errorf("savedview: create scope: %w", err)
 	}
 	if !reachable {
@@ -514,9 +509,7 @@ func (s *Service) List(ctx context.Context, accountID string, p ListParams) (Pag
 	if err := s.pool.QueryRow(ctx,
 		`SELECT EXISTS (
 		     SELECT 1 FROM team tm
-		       JOIN workspace_member wm
-		            ON wm.workspace_id = tm.workspace_id AND wm.account_id = $2::uuid
-		      WHERE tm.id = $1::uuid)`, p.TeamID, accountID).Scan(&reachable); err != nil {
+		      WHERE `+account.InTeam("tm.id", "$2::uuid")+` AND tm.id = $1::uuid)`, p.TeamID, accountID).Scan(&reachable); err != nil {
 		return Page{}, fmt.Errorf("savedview: list scope: %w", err)
 	}
 	if !reachable {

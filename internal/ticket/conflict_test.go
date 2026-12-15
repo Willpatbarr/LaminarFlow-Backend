@@ -35,6 +35,13 @@ func (w world) colleague(t *testing.T, name string) string {
 		  WHERE wm.account_id = $2::uuid`, id, w.member); err != nil {
 		t.Fatalf("colleague membership: %v", err)
 	}
+	// ADR 0009: and a teammate, in every team the member is in.
+	if _, err := w.pool.Exec(ctx,
+		`INSERT INTO team_member (team_id, account_id, role)
+		 SELECT tm.team_id, $1::uuid, 'member' FROM team_member tm
+		  WHERE tm.account_id = $2::uuid`, id, w.member); err != nil {
+		t.Fatalf("colleague team membership: %v", err)
+	}
 
 	return id
 }

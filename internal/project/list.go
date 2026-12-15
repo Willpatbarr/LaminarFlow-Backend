@@ -72,11 +72,9 @@ type Page struct {
 │      team eq X, limit 50  →  X's projects + cursor
 */
 
-// List scopes through team to the caller's workspace - account.WorkspaceOf, the same
-// answer `me` gives - before the filter is consulted. A project has no workspace column;
-// it reaches one through its team, which is the join every other project read here
-// already makes. Fields has no workspace field, so no body can widen the scope
-// (conventions §5).
+// List scopes to the projects of the teams the caller is a member of (ADR 0009) before
+// the filter is consulted, so a filter naming another team's id finds nothing. Fields
+// has no membership field, so no body can widen the scope (conventions §5).
 //
 // Boards are not loaded, as on Get: a list is for choosing a project, and a board per
 // row is a query per row for something the chooser does not show.
@@ -94,7 +92,7 @@ func (s *Service) List(ctx context.Context, accountID string, p ListParams) (Pag
 		strings.Join(plan.Keys, ", ") + `
 	            FROM project p
 	            JOIN team tm ON tm.id = p.team_id
-	           WHERE tm.workspace_id = ` + account.WorkspaceOf("$1::uuid") + `
+	           WHERE ` + account.InTeam("tm.id", "$1") + `
 	             AND (` + plan.Where + `) ` +
 		plan.Order + ` LIMIT $` + strconv.Itoa(len(args))
 

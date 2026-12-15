@@ -52,6 +52,7 @@ type teamBody struct {
 	Name        string       `json:"name"`
 	Statuses    []statusBody `json:"statuses" doc:"Seeded on creation. Ordinary rows - rename or delete them freely."`
 	AspectTypes []string     `json:"aspect_types" doc:"Seeded on creation. Starter types, not system types. Empty on get and list, which do not load them."`
+	MyRole      *string      `json:"my_role" nullable:"true" enum:"owner,admin,member" doc:"Your role on this team (ADR 0009): owner or admin may read and replace its invite code (GET /teams/{id}/invite-code), member may not. Every team you can read is one you are in, so it is set on every response. Null in a team.updated event, which goes to every member and so cannot carry one person's role."`
 }
 
 type teamOutput struct {
@@ -137,6 +138,10 @@ func asTeamBody(t team.Team) teamBody {
 	}
 	if out.AspectTypes == nil {
 		out.AspectTypes = []string{}
+	}
+	if t.MyRole != "" {
+		role := t.MyRole
+		out.MyRole = &role
 	}
 
 	return out
@@ -294,7 +299,7 @@ func registerBootstrap(api huma.API, teamSvc *team.Service, projSvc *project.Ser
 		OperationID: "list-teams",
 		Permission:  auth.TeamRead,
 		Path:        V1 + "/teams/list",
-		Summary:     "List the workspace's teams, each with its statuses (a read - see the description for why it is a POST)",
+		Summary:     "List the teams you are a member of, each with its statuses and your role (a read - see the description for why it is a POST)",
 		Fields:      team.Fields,
 		Run: func(ctx context.Context, accountID string, req listRequest) (listPage[teamBody], error) {
 			p := team.ListParams{Sort: req.Sort, Limit: req.Limit, Cursor: req.Cursor}

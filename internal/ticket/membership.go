@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/account"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/activity"
 
 	"github.com/jackc/pgx/v5"
@@ -36,11 +37,10 @@ var (
 
 // sprintProject is the scoping predicate for a sprint named by $1, with the caller as
 // $ACCOUNT. It selects the sprint's project.
-const sprintProject = `SELECT s.project_id::text FROM sprint s
+var sprintProject = `SELECT s.project_id::text FROM sprint s
 	          JOIN project p ON p.id = s.project_id
 	          JOIN team tm ON tm.id = p.team_id
-	          JOIN workspace_member wm
-	               ON wm.workspace_id = tm.workspace_id AND wm.account_id = $ACCOUNT::uuid
+	          AND ` + account.InTeam("tm.id", "$ACCOUNT::uuid") + `
 	         WHERE s.id = $1::uuid`
 
 /*

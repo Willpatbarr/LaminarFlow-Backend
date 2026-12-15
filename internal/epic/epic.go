@@ -25,6 +25,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/account"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/textlimit"
 
 	"github.com/jackc/pgx/v5"
@@ -99,11 +100,10 @@ func NewService(pool *pgxpool.Pool) *Service {
 
 // callerCanReach is the scoping predicate: the caller is a member of the workspace the
 // epic's project's team is in. $ACCOUNT is filled in by expand.
-const callerCanReach = `EXISTS (
+var callerCanReach = `EXISTS (
 	        SELECT 1 FROM project p
 	          JOIN team tm ON tm.id = p.team_id
-	          JOIN workspace_member wm
-	               ON wm.workspace_id = tm.workspace_id AND wm.account_id = $ACCOUNT::uuid
+	          AND ` + account.InTeam("tm.id", "$ACCOUNT::uuid") + `
 	         WHERE p.id = e.project_id)`
 
 const columns = `e.id::text, e.project_id::text,
@@ -147,8 +147,7 @@ func (s *Service) Create(ctx context.Context, accountID, projectID, name, descri
 		     SELECT p.id, $2, $3
 		       FROM project p
 		       JOIN team tm ON tm.id = p.team_id
-		       JOIN workspace_member wm
-		            ON wm.workspace_id = tm.workspace_id AND wm.account_id = $4::uuid
+		       AND `+account.InTeam("tm.id", "$4::uuid")+`
 		      WHERE p.id = $1::uuid
 		     RETURNING *)
 		 SELECT `+columns+` FROM ins e`,
@@ -179,8 +178,7 @@ func (s *Service) List(ctx context.Context, accountID, projectID string) ([]Epic
 	err := s.pool.QueryRow(ctx,
 		`SELECT p.id::text FROM project p
 		   JOIN team tm ON tm.id = p.team_id
-		   JOIN workspace_member wm
-		        ON wm.workspace_id = tm.workspace_id AND wm.account_id = $2::uuid
+		   AND `+account.InTeam("tm.id", "$2::uuid")+`
 		  WHERE p.id = $1::uuid`, projectID, accountID).Scan(&reachable)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrProjectNotFound

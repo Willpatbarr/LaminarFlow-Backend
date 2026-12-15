@@ -22,7 +22,9 @@ func TestNoTicketSQLOutsideThisPackage(t *testing.T) {
 		// against a live ticket in the caller's workspace).
 		// internal/export reads these only to scope the caller's export to what the API lets
 		// them read (LMRBE-57); it writes nothing.
-		Readers: []string{"attachment", "comment", "export", "search"},
+		// internal/account reads ticket for the access fragments (ADR 0009): CanSeeTicket is
+		// the ticket's team, which the change feed's audience asks once per ticket event.
+		Readers: []string{"account", "attachment", "comment", "export", "search"},
 		// A comment needs a ticket to hang off; an index row needs one to describe;
 		// and internal/account needs an assigned ticket to prove that deleting an
 		// account leaves the work and drops only the name. Those fixtures are

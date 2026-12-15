@@ -28,6 +28,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/account"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/hue"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/textlimit"
 
@@ -96,11 +97,9 @@ func NewService(pool *pgxpool.Pool) *Service {
 	return &Service{pool: pool}
 }
 
-const callerCanReach = `EXISTS (
+var callerCanReach = `EXISTS (
 	        SELECT 1 FROM team tm
-	          JOIN workspace_member wm
-	               ON wm.workspace_id = tm.workspace_id AND wm.account_id = $ACCOUNT::uuid
-	         WHERE tm.id = l.team_id)`
+	         WHERE ` + account.InTeam("tm.id", "$ACCOUNT::uuid") + ` AND tm.id = l.team_id)`
 
 const columns = `l.id::text, l.team_id::text,
 	(SELECT tm.workspace_id::text FROM team tm WHERE tm.id = l.team_id),
@@ -143,9 +142,7 @@ func (s *Service) Create(ctx context.Context, accountID, teamID, name, color str
 		     INSERT INTO label (team_id, name, color)
 		     SELECT tm.id, $2, $3
 		       FROM team tm
-		       JOIN workspace_member wm
-		            ON wm.workspace_id = tm.workspace_id AND wm.account_id = $4::uuid
-		      WHERE tm.id = $1::uuid
+		      WHERE `+account.InTeam("tm.id", "$4::uuid")+` AND tm.id = $1::uuid
 		     RETURNING *)
 		 SELECT `+columns+` FROM ins l`,
 		teamID, name, color, accountID,
@@ -169,9 +166,7 @@ func (s *Service) List(ctx context.Context, accountID, teamID string) ([]Label, 
 	var reachable string
 	err := s.pool.QueryRow(ctx,
 		`SELECT tm.id::text FROM team tm
-		   JOIN workspace_member wm
-		        ON wm.workspace_id = tm.workspace_id AND wm.account_id = $2::uuid
-		  WHERE tm.id = $1::uuid`, teamID, accountID).Scan(&reachable)
+		  WHERE `+account.InTeam("tm.id", "$2::uuid")+` AND tm.id = $1::uuid`, teamID, accountID).Scan(&reachable)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrTeamNotFound
 	}

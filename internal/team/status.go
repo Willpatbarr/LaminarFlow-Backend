@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/account"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/hue"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/textlimit"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/ticket"
@@ -141,9 +142,7 @@ func reach(ctx context.Context, tx pgx.Tx, accountID, teamID string) (string, er
 	var ws string
 	err := tx.QueryRow(ctx,
 		`SELECT tm.workspace_id::text FROM team tm
-		   JOIN workspace_member wm
-		        ON wm.workspace_id = tm.workspace_id AND wm.account_id = $2::uuid
-		  WHERE tm.id = $1::uuid`, teamID, accountID).Scan(&ws)
+		  WHERE `+account.InTeam("tm.id", "$2::uuid")+` AND tm.id = $1::uuid`, teamID, accountID).Scan(&ws)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", ErrNotFound
 	}

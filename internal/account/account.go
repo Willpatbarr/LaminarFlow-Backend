@@ -147,6 +147,28 @@ func (s *Service) Delete(ctx context.Context, accountID string) (Removal, error)
 		return Removal{}, fmt.Errorf("account: delete private views: %w", err)
 	}
 
+	// ADR 0009. A team whose only owner is leaving gets a new one, so its invite code
+	// still has someone to read it: the earliest admin, otherwise the earliest member
+	// (team_member.created_at, then account id). A team with nobody else in it is left as
+	// it is. The delete is never blocked for this.
+	if _, err := tx.Exec(ctx,
+		`WITH sole AS (
+		     SELECT m.team_id FROM team_member m
+		      WHERE m.account_id = $1::uuid AND m.role = 'owner'
+		        AND NOT EXISTS (SELECT 1 FROM team_member o
+		                         WHERE o.team_id = m.team_id AND o.role = 'owner'
+		                           AND o.account_id <> $1::uuid)),
+		      heir AS (
+		     SELECT DISTINCT ON (m.team_id) m.team_id, m.account_id
+		       FROM team_member m JOIN sole USING (team_id)
+		      WHERE m.account_id <> $1::uuid
+		      ORDER BY m.team_id, (m.role = 'admin') DESC, m.created_at, m.account_id)
+		 UPDATE team_member t SET role = 'owner', updated_at = now()
+		   FROM heir WHERE t.team_id = heir.team_id AND t.account_id = heir.account_id`,
+		accountID); err != nil {
+		return Removal{}, fmt.Errorf("account: promote team owners: %w", err)
+	}
+
 	var gone string
 	err = tx.QueryRow(ctx,
 		`DELETE FROM account WHERE id = $1::uuid RETURNING id::text`, accountID).Scan(&gone)

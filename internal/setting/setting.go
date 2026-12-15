@@ -20,6 +20,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/account"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -74,8 +76,9 @@ func NewService(pool *pgxpool.Pool) *Service {
 	return &Service{pool: pool}
 }
 
-// reachable proves the caller is a member of the workspace the target belongs to, and
-// returns nothing but an error.
+// reachable proves the caller may reach the target - a member of the workspace for a
+// workspace setting, of the team for a team setting (ADR 0009) - and returns nothing but
+// an error.
 //
 // A separate round trip rather than a predicate folded into each statement, because the
 // two scopes need different joins and an upsert cannot carry a WHERE on the conflict
@@ -85,13 +88,12 @@ func (s *Service) reachable(ctx context.Context, q querier, accountID string, t 
 	var query string
 	switch t.Scope {
 	case WorkspaceScope:
-		query = `SELECT 1 FROM workspace_member wm
-		          WHERE wm.workspace_id = $1::uuid AND wm.account_id = $2::uuid`
+		// A workspace setting belongs to the workspace, not to a team: membership of the
+		// workspace is the rule (ADR 0009 leaves this level alone).
+		query = `SELECT 1 WHERE ` + account.InWorkspace("$1::uuid", "$2")
 	case TeamScope:
 		query = `SELECT 1 FROM team tm
-		           JOIN workspace_member wm
-		                ON wm.workspace_id = tm.workspace_id AND wm.account_id = $2::uuid
-		          WHERE tm.id = $1::uuid`
+		          WHERE ` + account.InTeam("tm.id", "$2::uuid") + ` AND tm.id = $1::uuid`
 	default:
 		return fmt.Errorf("%w: %q", ErrWrongScope, t.Scope)
 	}

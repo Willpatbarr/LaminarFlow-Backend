@@ -52,6 +52,13 @@ var MemberFields = filter.Schema{
 	"email":        {Expr: "a.email", Kind: filter.Text},
 	"role":         {Expr: "wm.role", Kind: filter.Text},
 	"created_at":   {Expr: "wm.created_at", Kind: filter.Time},
+
+	// team narrows to the members of one team (ADR 0009): `{"field":"team","op":"eq",
+	// "value":"<team id>"}`. The set is the person's teams that the caller is also in ($1
+	// is always the caller in Members), so naming a team the caller is not in finds nobody.
+	"team": {Expr: `ARRAY(SELECT x.team_id FROM team_member x
+	                       WHERE x.account_id = a.id
+	                         AND ` + InTeam("x.team_id", "$1") + `)`, Kind: filter.UUIDSet},
 }
 
 // MemberTiebreak completes every member ordering with the primary key.
@@ -98,11 +105,14 @@ type MemberPage struct {
 │      workspace of 3  →  3 Members, by display name
 */
 
-// Members scopes to the caller's workspace - WorkspaceOf, the answer `me` gives - before
-// the filter is consulted, so no body can widen it. The set is workspace_member and not
-// team_member on purpose: a review request accepts only workspace members as reviewers
-// (internal/comment), and nothing writes team_member yet, so a team roster would be empty
-// and would also offer people the reviewer check then refuses.
+// Members scopes to the caller's workspace - WorkspaceOf, the answer `me` gives - and,
+// since ADR 0009, to the people who share at least one team of it with the caller, plus
+// the caller. Both before the filter is consulted, so no body can widen it. An account in
+// no team sees itself alone. The `team` filter field narrows to one team.
+//
+// A ticket or comment may still carry the id of someone outside that set (an author who
+// was never a teammate). Nothing here breaks on that: those bodies carry ids only, and a
+// client that cannot resolve one shows it as unknown.
 //
 // The column list is fixed. password_hash is not selectable and not filterable.
 func (s *Service) Members(ctx context.Context, accountID string, p MemberParams) (MemberPage, error) {
@@ -119,6 +129,7 @@ func (s *Service) Members(ctx context.Context, accountID string, p MemberParams)
 	            FROM workspace_member wm
 	            JOIN account a ON a.id = wm.account_id
 	           WHERE wm.workspace_id = ` + WorkspaceOf("$1::uuid") + `
+	             AND (a.id = $1::uuid OR ` + SharesTeam("a.id", "$1", "wm.workspace_id") + `)
 	             AND (` + plan.Where + `) ` +
 		plan.Order + ` LIMIT $` + strconv.Itoa(len(args))
 

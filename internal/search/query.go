@@ -20,6 +20,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/account"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/textlimit"
 )
 
@@ -89,7 +90,7 @@ const (
 // is content, `title_search` is the title. The score adds 1 for a title match, which
 // puts it above any body match: ts_rank stays well under 1 for the short texts here.
 //
-// Scope is the caller's workspaces, through workspace_member, like every other read.
+// Scope is visibleHit: each row is shown only to someone who may read its source (ADR 0009).
 //
 // websearch_to_tsquery rather than to_tsquery: it accepts any text a person types
 // (quotes, "or", a leading minus) and never raises a syntax error.
@@ -105,7 +106,7 @@ const (
 //
 // Ranking is in tiers: a whole-word (stemmed) match scores 2 or more, a prefix-only
 // match scores under 2, and within each tier a title match is above a body match.
-const findSQL = `
+var findSQL = `
 WITH q AS (
 	SELECT websearch_to_tsquery('english', $2::text) AS tsq,
 	       CASE WHEN $9::text = '' THEN NULL
@@ -123,8 +124,6 @@ hits AS (
 	       END AS score
 	  FROM search_index si
 	  CROSS JOIN q
-	  JOIN workspace_member wm
-	       ON wm.workspace_id = si.workspace_id AND wm.account_id = $1::uuid
 	  CROSS JOIN LATERAL (
 	       SELECT CASE WHEN si.ticket_id         IS NOT NULL THEN 'ticket'
 	                   WHEN si.document_id       IS NOT NULL THEN 'document'
@@ -135,6 +134,7 @@ hits AS (
 	 WHERE (si.search @@ q.tsq OR si.title_search @@ q.tsq
 	        OR si.search_simple @@ q.pq OR si.title_search_simple @@ q.pq)
 	   AND ($3::text = '' OR src.kind = $3::text)
+	   AND ` + visibleHit + `
 	 ORDER BY src.kind, src.source_id, score DESC, si.field_id
 ),
 top AS (
@@ -158,6 +158,23 @@ SELECT t.kind, t.source_id::text,
   LEFT JOIN comment c ON c.id = si.comment_id
   LEFT JOIN aspect_type_field f ON f.id::text = si.field_id
  ORDER BY t.score DESC, t.source_id`
+
+// visibleHit is the access rule applied to one search_index row, by its source: a ticket
+// by its team, a document by the document rule, a comment by its parent's rule, a project
+// by its team. The same fragments every service scopes by, so a hit never shows a title
+// or a snippet its reader could not open.
+var visibleHit = `(CASE
+	     WHEN si.ticket_id IS NOT NULL THEN ` + account.CanSeeTicket("si.ticket_id", "$1") + `
+	     WHEN si.document_id IS NOT NULL THEN EXISTS (
+	          SELECT 1 FROM document sd WHERE sd.id = si.document_id AND ` + account.CanSeeDocument("sd", "$1") + `)
+	     WHEN si.comment_id IS NOT NULL THEN EXISTS (
+	          SELECT 1 FROM comment sc LEFT JOIN document sd ON sd.id = sc.document_id
+	           WHERE sc.id = si.comment_id
+	             AND CASE WHEN sc.ticket_id IS NOT NULL THEN ` + account.CanSeeTicket("sc.ticket_id", "$1") + `
+	                      ELSE ` + account.CanSeeDocument("sd", "$1") + ` END)
+	     WHEN si.project_source_id IS NOT NULL THEN ` + account.InProjectTeam("si.project_source_id", "$1") + `
+	     ELSE false
+	   END)`
 
 // prefixTerms splits q for prefix matching: the whole words before the last, and the
 // last word, each reduced to letters and digits (anything else separates words). Both

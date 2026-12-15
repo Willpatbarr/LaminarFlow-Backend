@@ -22,6 +22,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/account"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -74,7 +76,7 @@ var (
 // The check therefore lives here, as a predicate of the writing statement itself.
 //
 // The assignee is the same shape: assignee_account_id references account(id), so any
-// account will do as far as Postgres is concerned, and workspace membership is a join.
+// account will do as far as Postgres is concerned, and team membership is a predicate.
 
 // statusValid is true when the status is absent, or exists in the given team.
 func statusValid(teamAlias, param string) string {
@@ -83,12 +85,12 @@ func statusValid(teamAlias, param string) string {
 		teamAlias, param)
 }
 
-// assigneeValid is true when the assignee is absent, or a member of the team's workspace.
+// assigneeValid is true when the assignee is absent, or a member of the ticket's team
+// (ADR 0009; it was the team's workspace before). Someone outside the team is refused as
+// an unknown account is, so the answer says nothing about whether they exist.
 func assigneeValid(teamAlias, param string) string {
-	return fmt.Sprintf(`(%[2]s::uuid IS NULL OR EXISTS (
-		        SELECT 1 FROM workspace_member rwm
-		         WHERE rwm.account_id = %[2]s::uuid AND rwm.workspace_id = %[1]s.workspace_id))`,
-		teamAlias, param)
+	return fmt.Sprintf(`(%[2]s::uuid IS NULL OR %[3]s)`,
+		teamAlias, param, account.InTeam(teamAlias+".id", param+"::uuid"))
 }
 
 // epicValid and milestoneValid are true when the value is absent, or exists in the
@@ -217,8 +219,7 @@ func (s *Service) afterEmptyInsert(ctx context.Context, tx pgx.Tx, accountID str
 		        `+epicValid("p", "$5::uuid")+`, `+milestoneValid("p", "$6::uuid")+`
 		   FROM project p
 		   JOIN team tm ON tm.id = p.team_id
-		   JOIN workspace_member wm
-		        ON wm.workspace_id = tm.workspace_id AND wm.account_id = $4::uuid
+		   AND `+account.InTeam("tm.id", "$4::uuid")+`
 		  WHERE p.id = $1::uuid`,
 		p.ProjectID, p.StatusID, p.AssigneeID, accountID, p.EpicID, p.MilestoneID,
 	).Scan(&statusOK, &assigneeOK, &epicOK, &milestoneOK)

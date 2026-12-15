@@ -116,6 +116,10 @@ func newWorld(t *testing.T) world {
 
 	team := one(`INSERT INTO team (workspace_id, name) VALUES ($1::uuid, 'Platform')
 	             RETURNING id::text`, ws)
+	// ADR 0009: the team's work is its members'. The member is in the team; the outsider
+	// is in no team of this workspace.
+	one(`INSERT INTO team_member (team_id, account_id, role)
+	     VALUES ($1::uuid, $2::uuid, 'member') RETURNING account_id::text`, team, w.member)
 	w.project = one(`INSERT INTO project (team_id, name) VALUES ($1::uuid, 'Core')
 	                 RETURNING id::text`, team)
 

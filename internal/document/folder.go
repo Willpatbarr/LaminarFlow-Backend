@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/account"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/search"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/textlimit"
 
@@ -98,11 +99,10 @@ func (f *Folder) dest() []any {
 }
 
 // folderReachable scopes a folder to the caller's workspaces; $ACCOUNT is replaced.
-const folderReachable = `EXISTS (
+var folderReachable = `EXISTS (
 	        SELECT 1 FROM project pr
 	          JOIN team tm ON tm.id = pr.team_id
-	          JOIN workspace_member wm
-	               ON wm.workspace_id = tm.workspace_id AND wm.account_id = $ACCOUNT::uuid
+	          AND ` + account.InTeam("tm.id", "$ACCOUNT::uuid") + `
 	         WHERE pr.id = f.project_id)`
 
 func scoped(query, accountPlaceholder string) string {
@@ -154,7 +154,7 @@ func (s *Service) CreateFolder(ctx context.Context, accountID, projectID, parent
 	if err := tx.QueryRow(ctx,
 		`SELECT EXISTS (SELECT 1 FROM project pr
 		                  JOIN team tm ON tm.id = pr.team_id
-		                  JOIN workspace_member wm ON wm.workspace_id = tm.workspace_id AND wm.account_id = $2::uuid
+		                  AND `+account.InTeam("tm.id", "$2::uuid")+`
 		                 WHERE pr.id = $1::uuid)`, projectID, accountID,
 	).Scan(&reachable); err != nil {
 		return Folder{}, fmt.Errorf("document: read project: %w", err)

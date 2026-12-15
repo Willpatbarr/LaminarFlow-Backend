@@ -240,6 +240,37 @@ func TestAnAssigneeOutsideTheWorkspaceIsTheSameError(t *testing.T) {
 	}
 }
 
+// ADR 0009. A member of the ticket's workspace who is not in its team is refused as an
+// assignee exactly as an unknown id is, on create and on update; joining the team makes
+// them assignable.
+func TestAnAssigneeOutsideTheTeamIsTheSameError(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	made := w.create(t, "Fix login")
+	neighbour := w.colleague(t, "neighbour")
+	if _, err := w.pool.Exec(ctx, `DELETE FROM team_member WHERE account_id = $1::uuid`, neighbour); err != nil {
+		t.Fatalf("leave team: %v", err)
+	}
+
+	if _, err := w.svc.Create(ctx, w.member, ticket.CreateParams{
+		ProjectID: w.project, Title: "t", AssigneeID: &neighbour}); !errors.Is(err, ticket.ErrAssigneeNotFound) {
+		t.Errorf("create: err = %v, want ErrAssigneeNotFound", err)
+	}
+	if _, err := w.svc.Update(ctx, w.member, ticket.UpdateParams{
+		ID: made.ID, Title: "t", AssigneeID: &neighbour}); !errors.Is(err, ticket.ErrAssigneeNotFound) {
+		t.Errorf("update: err = %v, want ErrAssigneeNotFound", err)
+	}
+
+	if _, err := w.pool.Exec(ctx,
+		`INSERT INTO team_member (team_id, account_id, role)
+		 SELECT p.team_id, $1::uuid, 'member' FROM project p WHERE p.id = $2::uuid`, neighbour, w.project); err != nil {
+		t.Fatalf("join team: %v", err)
+	}
+	if got, err := w.svc.Update(ctx, w.member, ticket.UpdateParams{ID: made.ID, Title: "t", AssigneeID: &neighbour}); err != nil || got.AssigneeID == nil {
+		t.Errorf("assign after joining: %v, %+v", err, got)
+	}
+}
+
 // Precedence: a ticket the caller cannot reach never learns whether an id it sent was
 // valid, and a stale version is a conflict before it is a complaint about the status.
 func TestRefusalPrecedenceOnUpdate(t *testing.T) {

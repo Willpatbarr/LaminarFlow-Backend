@@ -35,19 +35,38 @@ func TestNoAccountSQLOutsideThisPackage(t *testing.T) {
 // and this package is its only writer: an account with no membership is a login that
 // reaches an app with nowhere to go, and nothing in the schema stops one.
 //
-// Reads are unguarded (AnyReader) for the reason team and project are: every service's
-// scoping predicate joins workspace_member, so a reader list would name most of the
-// module and assert nothing. The invariant was only ever about writes.
+// workspace reads are unguarded (AnyReader): creating a team reads it, and the invariant
+// was only ever about writes.
 //
-// Fixtures is the five packages whose tests create "the other workspace" or a
-// membership to prove scoping against, plus api, whose registration tests empty the
-// install to reach the no-workspace branch. All are _test.go only; production code in
-// any of them is guarded exactly as before.
+// Fixtures is the packages whose tests create "the other workspace" or a membership to
+// prove scoping against, plus api, whose registration tests empty the install to reach
+// the no-workspace branch. All are _test.go only; production code in any of them is
+// guarded exactly as before.
 func TestNoWorkspaceSQLOutsideThisPackage(t *testing.T) {
 	sqlguard.Assert(t, sqlguard.Rule{
 		Owner:    "account",
-		Tables:   []string{"workspace", "workspace_member"},
+		Tables:   []string{"workspace"},
 		Readers:  []string{sqlguard.AnyReader},
 		Fixtures: []string{"api", "aspect", "document", "migrate", "setting", "team", "ticket"},
+	})
+}
+
+// ADR 0009. Membership is the access rule, so the rule has one definition: the fragments
+// in access.go (InTeam, CanSeeDocument, WorkspaceOf, ...). Before team invites every
+// service joined workspace_member itself and reads were unguarded; now no production
+// package but this one may name workspace_member or team_member in SQL, so a new query
+// cannot write a second, drifting copy of the rule - it has to compose a fragment.
+//
+// internal/export is the one reader: its zip copies the workspace_member rows the caller
+// may see, scoped through the same fragments.
+//
+// Writes are this package's alone: team_member through AddTeamMember (team creation, joins
+// by code) and the owner promotion an account deletion makes.
+func TestNoMembershipSQLOutsideThisPackage(t *testing.T) {
+	sqlguard.Assert(t, sqlguard.Rule{
+		Owner:    "account",
+		Tables:   []string{"workspace_member", "team_member"},
+		Readers:  []string{"export"},
+		Fixtures: []string{"api", "aspect", "attachment", "board", "comment", "document", "epic", "export", "label", "milestone", "migrate", "project", "realtime", "savedview", "search", "setting", "sprint", "team", "ticket"},
 	})
 }

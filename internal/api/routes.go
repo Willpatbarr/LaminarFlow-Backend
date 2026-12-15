@@ -66,6 +66,10 @@ func NewMux(pool *pgxpool.Pool, bundle fs.FS, hub *realtime.Hub, opts ...MuxOpti
 	commentSvc, searchSvc := comment.NewService(pool, aspectSvc), search.NewService(pool)
 	epicSvc, milestoneSvc := epic.NewService(pool), milestone.NewService(pool)
 	savedViewSvc, dashboardSvc := savedview.NewService(pool), dashboard.NewService(pool)
+	// ADR 0009: every workspace-wide event reaches only the accounts that may see it.
+	if hub != nil {
+		hub.SetAudience(feedAudience(accountSvc))
+	}
 	NewHumaAPI(mux, authSvc, ticketSvc, aspectSvc, setting.NewService(pool),
 		teamSvc, projectSvc, accountSvc, board.NewService(pool),
 		epicSvc, sprintSvc, milestoneSvc, labelSvc, documentSvc,
