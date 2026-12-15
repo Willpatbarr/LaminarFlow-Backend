@@ -483,27 +483,23 @@ func TestTheProjectListIsTheProjectsOfTheCallersTeams(t *testing.T) {
 
 	home := w.newProject(t, w.newTeam(t, "Home").ID, "Core")
 
-	var neighbour, theirs string
-	if err := w.pool.QueryRow(ctx,
-		`INSERT INTO team (workspace_id, name) VALUES ($1::uuid, 'Neighbour') RETURNING id::text`,
-		w.workspace).Scan(&neighbour); err != nil {
-		t.Fatalf("team: %v", err)
+	// The neighbour team's project is made through the service, by a member, who then
+	// leaves: projects are written by internal/project alone.
+	neighbour := w.newTeam(t, "Neighbour").ID
+	w.newProject(t, neighbour, "Theirs")
+	membership := func(sql string) {
+		t.Helper()
+		if _, err := w.pool.Exec(ctx, sql, neighbour, w.member); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
 	}
-	if err := w.pool.QueryRow(ctx,
-		`INSERT INTO project (team_id, name) VALUES ($1::uuid, 'Theirs') RETURNING id::text`,
-		neighbour).Scan(&theirs); err != nil {
-		t.Fatalf("project: %v", err)
-	}
+	membership(`DELETE FROM team_member WHERE team_id = $1::uuid AND account_id = $2::uuid`)
 
 	if ids := projectIDs(w.listProjects(t, w.member, project.ListParams{})); len(ids) != 1 || ids[0] != home.ID {
 		t.Fatalf("listed %v, want only %s", ids, home.ID)
 	}
 
-	if _, err := w.pool.Exec(ctx,
-		`INSERT INTO team_member (team_id, account_id, role) VALUES ($1::uuid, $2::uuid, 'member')`,
-		neighbour, w.member); err != nil {
-		t.Fatalf("join: %v", err)
-	}
+	membership(`INSERT INTO team_member (team_id, account_id, role) VALUES ($1::uuid, $2::uuid, 'member')`)
 	if ids := projectIDs(w.listProjects(t, w.member, project.ListParams{})); len(ids) != 2 {
 		t.Errorf("after joining, listed %v, want both projects", ids)
 	}

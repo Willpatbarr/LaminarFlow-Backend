@@ -429,11 +429,16 @@ func newIsoWorld(t *testing.T) *isoWorld {
 		t.Fatalf("alice's token: %v", err)
 	}
 	w.aliceToken = tok
-	var tokID string
-	if err := f.pool.QueryRow(context.Background(), `SELECT id::text FROM api_token WHERE account_id = $1::uuid`, w.alice.AccountID).Scan(&tokID); err != nil {
-		t.Fatalf("token id: %v", err)
+	var toks struct {
+		Tokens []struct {
+			ID string `json:"id"`
+		} `json:"tokens"`
 	}
-	w.ids["token"] = tokID
+	decode(t, call(t, f.mux, http.MethodPost, V1+"/auth/tokens/list", nil, w.aliceC), &toks)
+	if len(toks.Tokens) != 1 {
+		t.Fatalf("alice's tokens: %+v", toks)
+	}
+	w.ids["token"] = toks.Tokens[0].ID
 
 	all := []auth.Scope{}
 	for _, p := range auth.Permissions(auth.Identity{}) {

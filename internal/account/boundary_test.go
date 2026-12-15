@@ -64,9 +64,9 @@ func TestNoWorkspaceSQLOutsideThisPackage(t *testing.T) {
 // by code) and the owner promotion an account deletion makes.
 func TestNoMembershipSQLOutsideThisPackage(t *testing.T) {
 	sqlguard.Assert(t, sqlguard.Rule{
-		Owner:    "account",
-		Tables:   []string{"workspace_member", "team_member"},
-		Readers:  []string{"export"},
+		Owner:   "account",
+		Tables:  []string{"workspace_member", "team_member"},
+		Readers: []string{"export"},
 		// The packages whose tests make a member, a teammate or an outsider by hand.
 		Fixtures: []string{"api", "aspect", "document", "migrate", "search", "setting", "team", "ticket"},
 	})
