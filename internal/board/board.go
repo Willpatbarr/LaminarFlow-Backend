@@ -42,6 +42,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/account"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/team"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/textlimit"
 
@@ -169,11 +170,9 @@ func NewService(pool *pgxpool.Pool) *Service {
 
 // callerCanReach is the board scoping predicate: the caller is a member of the board's
 // team's workspace. $ACCOUNT is filled in by expand, as in internal/aspect.
-const callerCanReach = `EXISTS (
+var callerCanReach = `EXISTS (
 	        SELECT 1 FROM team tm
-	          JOIN workspace_member wm
-	               ON wm.workspace_id = tm.workspace_id AND wm.account_id = $ACCOUNT::uuid
-	         WHERE tm.id = b.team_id)`
+	         WHERE ` + account.InTeam("tm.id", "$ACCOUNT::uuid") + ` AND tm.id = b.team_id)`
 
 const boardColumns = `b.id::text, b.project_id::text, b.team_id::text,
 	(SELECT tm.workspace_id::text FROM team tm WHERE tm.id = b.team_id),
@@ -233,8 +232,7 @@ func (s *Service) Create(ctx context.Context, accountID, projectID, name, groupB
 	err = tx.QueryRow(ctx,
 		`SELECT p.team_id::text FROM project p
 		   JOIN team tm ON tm.id = p.team_id
-		   JOIN workspace_member wm
-		        ON wm.workspace_id = tm.workspace_id AND wm.account_id = $2::uuid
+		   AND `+account.InTeam("tm.id", "$2::uuid")+`
 		  WHERE p.id = $1::uuid`, projectID, accountID).Scan(&teamID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Board{}, ErrProjectNotFound
@@ -302,8 +300,7 @@ func (s *Service) List(ctx context.Context, accountID, projectID string) ([]Boar
 	err := s.pool.QueryRow(ctx,
 		`SELECT p.id::text FROM project p
 		   JOIN team tm ON tm.id = p.team_id
-		   JOIN workspace_member wm
-		        ON wm.workspace_id = tm.workspace_id AND wm.account_id = $2::uuid
+		   AND `+account.InTeam("tm.id", "$2::uuid")+`
 		  WHERE p.id = $1::uuid`, projectID, accountID).Scan(&reachable)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrProjectNotFound

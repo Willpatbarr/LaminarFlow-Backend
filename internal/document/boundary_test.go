@@ -25,7 +25,10 @@ func TestNoSQLOutsideThisPackage(t *testing.T) {
 		// upload is live and in the caller's workspace, and to reach its workspace on every read.
 		// internal/export reads these only to scope the caller's export to what the API lets
 		// them read (LMRBE-57); it writes nothing.
-		Readers: []string{"attachment", "comment", "export", "search", "ticket"},
+		// internal/account reads document for the access fragments (ADR 0009): the document
+		// rule needs its project, team, creator and workspace, and the change feed's audience
+		// asks it once per document event.
+		Readers: []string{"account", "attachment", "comment", "export", "search", "ticket"},
 		// LAM-44 added internal/aspect, whose entire claim is that a field edit
 		// touches no document. Proving that means making a document, editing a
 		// field, and reading the document back - from outside, because this guard

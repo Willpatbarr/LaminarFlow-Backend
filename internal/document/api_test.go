@@ -47,6 +47,30 @@ func member(t *testing.T, pool *pgxpool.Pool, workspaceID, email string) string 
 	return id
 }
 
+// joinTeam makes accountID a member of teamID (ADR 0009: a team's documents, aspect types
+// and folders are its members').
+func joinTeam(t *testing.T, pool *pgxpool.Pool, teamID, accountID string) {
+	t.Helper()
+
+	if _, err := pool.Exec(context.Background(),
+		`INSERT INTO team_member (team_id, account_id, role) VALUES ($1::uuid, $2::uuid, 'member')`,
+		teamID, accountID); err != nil {
+		t.Fatalf("join team: %v", err)
+	}
+}
+
+// joinTypeTeam makes accountID a member of the team that owns the aspect type.
+func joinTypeTeam(t *testing.T, pool *pgxpool.Pool, typeID, accountID string) {
+	t.Helper()
+
+	var teamID string
+	if err := pool.QueryRow(context.Background(),
+		`SELECT team_id::text FROM aspect_type WHERE id = $1::uuid`, typeID).Scan(&teamID); err != nil {
+		t.Fatalf("team of type: %v", err)
+	}
+	joinTeam(t, pool, teamID, accountID)
+}
+
 func wantFieldError(t *testing.T, err error, kind error, field string) {
 	t.Helper()
 
@@ -94,6 +118,9 @@ func TestAnAspectBodyKeyMustBeAFieldOfItsType(t *testing.T) {
 
 	typeID := newAspectType(t, pool, ws, "keys")
 	field := addField(t, pool, typeID, "Methods", 1)
+	// ADR 0009: the reader is a member of the type's team, and the document is its own.
+	me := member(t, pool, ws, "keys@example.com")
+	joinTypeTeam(t, pool, typeID, me)
 	stray := "00000000-0000-4000-8000-000000000001"
 
 	_, err := svc.Write(ctx, SaveParams{WorkspaceID: ws, Type: TypeAspect, AspectTypeID: typeID,
@@ -105,7 +132,7 @@ func TestAnAspectBodyKeyMustBeAFieldOfItsType(t *testing.T) {
 	}
 
 	// An absent key is legal: a field added later is simply missing from older bodies.
-	d, err := svc.Write(ctx, SaveParams{WorkspaceID: ws, Type: TypeAspect, AspectTypeID: typeID, Body: map[string]any{}})
+	d, err := svc.Write(ctx, SaveParams{WorkspaceID: ws, AccountID: me, Type: TypeAspect, AspectTypeID: typeID, Body: map[string]any{}})
 	if err != nil {
 		t.Fatalf("an aspect document with no values: %v", err)
 	}
@@ -114,7 +141,7 @@ func TestAnAspectBodyKeyMustBeAFieldOfItsType(t *testing.T) {
 	_, err = svc.Write(ctx, SaveParams{WorkspaceID: ws, ID: d.ID, Type: TypeAspect, AspectTypeID: typeID,
 		Body: map[string]any{stray: "no"}})
 	wantFieldError(t, err, ErrUnknownField, stray)
-	if got, _ := svc.Get(ctx, member(t, pool, ws, "keys@example.com"), d.ID); got.Version != 1 {
+	if got, _ := svc.Get(ctx, me, d.ID); got.Version != 1 {
 		t.Errorf("version after a refused update = %d, want 1", got.Version)
 	}
 }
@@ -275,7 +302,8 @@ func TestArchiveHidesReindexesAndConflicts(t *testing.T) {
 	svc := NewService(pool)
 	me := member(t, pool, ws, "archiver@example.com")
 
-	d, err := svc.Write(ctx, SaveParams{WorkspaceID: ws, Title: "Doomed", Body: map[string]any{ContentKey: "findable"}})
+	// Written by me: a workspace document is its creator's to see (ADR 0009).
+	d, err := svc.Write(ctx, SaveParams{WorkspaceID: ws, AccountID: me, Title: "Doomed", Body: map[string]any{ContentKey: "findable"}})
 	if err != nil {
 		t.Fatalf("write: %v", err)
 	}
@@ -339,6 +367,7 @@ func TestScopeAndListing(t *testing.T) {
 		t.Fatalf("team: %v", err)
 	}
 	typeID := newAspectTypeOn(t, pool, teamID)
+	joinTeam(t, pool, teamID, me)
 
 	mk := func(p SaveParams) Document {
 		t.Helper()
@@ -441,11 +470,12 @@ func TestFieldUsageCountsDocumentsHoldingTheKey(t *testing.T) {
 	me := member(t, pool, ws, "usage@example.com")
 
 	typeID := newAspectType(t, pool, ws, "usage")
+	joinTypeTeam(t, pool, typeID, me)
 	used := addField(t, pool, typeID, "Used", 1)
 	unused := addField(t, pool, typeID, "Unused", 2)
 
 	for _, body := range []map[string]any{{used: "a"}, {used: "b"}, {}} {
-		if _, err := svc.Write(ctx, SaveParams{WorkspaceID: ws, Type: TypeAspect, AspectTypeID: typeID, Body: body}); err != nil {
+		if _, err := svc.Write(ctx, SaveParams{WorkspaceID: ws, AccountID: me, Type: TypeAspect, AspectTypeID: typeID, Body: body}); err != nil {
 			t.Fatalf("write: %v", err)
 		}
 	}
@@ -454,5 +484,90 @@ func TestFieldUsageCountsDocumentsHoldingTheKey(t *testing.T) {
 		if n, err := svc.CountFieldUsage(ctx, me, typeID, field); err != nil || n != want {
 			t.Errorf("usage of %s = %d, %v; want %d", field, n, err, want)
 		}
+	}
+}
+
+// ADR 0009. A document with no team and no project is its creator's and their teammates':
+// someone who shares a team of the workspace with the creator sees it, someone who does not
+// - a workspace owner included - does not. With no creator (written by server code, or the
+// creator deleted) only a workspace owner sees it.
+func TestADocumentWithNoTeamFollowsItsCreator(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	ws := defaultWorkspace(t, pool)
+	svc := NewService(pool)
+
+	creator := member(t, pool, ws, "nt-creator@example.com")
+	mate := member(t, pool, ws, "nt-mate@example.com")
+	stranger := member(t, pool, ws, "nt-stranger@example.com")
+	owner := member(t, pool, ws, "nt-owner@example.com")
+	if _, err := pool.Exec(ctx, `UPDATE workspace_member SET role = 'owner' WHERE account_id = $1::uuid`, owner); err != nil {
+		t.Fatalf("owner: %v", err)
+	}
+
+	team := func(name string, members ...string) string {
+		t.Helper()
+		var id string
+		if err := pool.QueryRow(ctx, `INSERT INTO team (workspace_id, name) VALUES ($1::uuid, $2) RETURNING id::text`, ws, name).Scan(&id); err != nil {
+			t.Fatalf("team: %v", err)
+		}
+		for _, m := range members {
+			joinTeam(t, pool, id, m)
+		}
+		return id
+	}
+	team("NT shared", creator, mate)
+	team("NT elsewhere", stranger, owner)
+
+	mine, err := svc.Write(ctx, SaveParams{AccountID: creator, Title: "mine", Body: map[string]any{ContentKey: "x"}})
+	if err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	orphan, err := svc.Write(ctx, SaveParams{WorkspaceID: ws, Title: "nobody's", Body: map[string]any{ContentKey: "y"}})
+	if err != nil {
+		t.Fatalf("server write: %v", err)
+	}
+
+	sees := func(who, id string) bool {
+		t.Helper()
+		_, err := svc.Get(ctx, who, id)
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			t.Fatalf("get: %v", err)
+		}
+		return err == nil
+	}
+	for _, tc := range []struct {
+		who, doc, why string
+		want          bool
+	}{
+		{creator, mine.ID, "its creator", true},
+		{mate, mine.ID, "a teammate of its creator", true},
+		{stranger, mine.ID, "a workspace member who shares no team with the creator", false},
+		{owner, mine.ID, "a workspace owner who shares no team with the creator", false},
+		{owner, orphan.ID, "a workspace owner, when there is no creator", true},
+		{creator, orphan.ID, "anyone else, when there is no creator", false},
+	} {
+		if got := sees(tc.who, tc.doc); got != tc.want {
+			t.Errorf("%s sees it = %v, want %v", tc.why, got, tc.want)
+		}
+	}
+
+	// The same rule on a write, and on a list.
+	if _, err := svc.Archive(ctx, stranger, mine.ID, nil); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a stranger archiving it: %v, want ErrNotFound", err)
+	}
+	page, err := svc.List(ctx, mate, ListParams{})
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	found := false
+	for _, d := range page.Documents {
+		found = found || d.ID == mine.ID
+		if d.ID == orphan.ID {
+			t.Error("the teammate's list holds the creator-less document")
+		}
+	}
+	if !found {
+		t.Error("the teammate's list does not hold the creator's document")
 	}
 }

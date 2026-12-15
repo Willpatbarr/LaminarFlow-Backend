@@ -18,6 +18,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/account"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/activity"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/aspect"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/search"
@@ -468,7 +469,7 @@ func (s *Service) checkBody(ctx context.Context, workspaceID string, p SaveParam
 		return body, nil, nil
 	}
 
-	ids, err := s.aspects.FieldIDs(ctx, workspaceID, p.AspectTypeID)
+	ids, err := s.aspects.FieldIDs(ctx, workspaceID, p.AccountID, p.AspectTypeID)
 	if errors.Is(err, aspect.ErrNotFound) {
 		return nil, nil, ErrAspectTypeNotFound
 	}
@@ -594,7 +595,7 @@ func (s *Service) byKey(ctx context.Context, tx pgx.Tx, p SaveParams) (Document,
 	var d Document
 	err := d.scan(tx.QueryRow(ctx,
 		`SELECT `+columns+` FROM document d
-		  WHERE d.created_by = $1::uuid AND d.idempotency_key = $2::text AND `+fmt.Sprintf(memberOf, "$1"),
+		  WHERE d.created_by = $1::uuid AND d.idempotency_key = $2::text AND `+visible("$1"),
 		p.AccountID, *p.IdempotencyKey,
 	))
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -652,9 +653,7 @@ func (s *Service) insertWorkspace(ctx context.Context, tx pgx.Tx, p SaveParams) 
 	if workspaceID == "" {
 		// ADR 0004: the oldest membership is the account's workspace.
 		err := tx.QueryRow(ctx,
-			`SELECT w.id::text FROM workspace w
-			   JOIN workspace_member wm ON wm.workspace_id = w.id AND wm.account_id = $1::uuid
-			  ORDER BY w.created_at, w.id LIMIT 1`, p.AccountID,
+			`SELECT (`+account.WorkspaceOf("$1::uuid")+`)::text WHERE `+account.WorkspaceOf("$1::uuid")+` IS NOT NULL`, p.AccountID,
 		).Scan(&workspaceID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return "", ErrNotFound
@@ -666,21 +665,29 @@ func (s *Service) insertWorkspace(ctx context.Context, tx pgx.Tx, p SaveParams) 
 		return workspaceID, nil
 	}
 
-	var member bool
-	if err := tx.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM workspace_member
-		                 WHERE workspace_id = $1::uuid AND account_id = $2::uuid)`,
-		workspaceID, p.AccountID,
-	).Scan(&member); err != nil {
+	// ADR 0009: a document filed under a team or a project needs the writer to be a member
+	// of that team. One that cannot be reached is not found, whichever field named it.
+	var (
+		member bool
+		field  string
+		check  string
+		id     string
+	)
+	switch {
+	case p.TeamID != "":
+		field, id, check = "team_id", p.TeamID, account.InTeam("$1::uuid", "$2")
+	case p.ProjectID != "":
+		field, id, check = "project_id", p.ProjectID, account.InProjectTeam("$1::uuid", "$2")
+	default:
+		// A workspace document given only a workspace: membership of the workspace.
+		field, id, check = "", workspaceID, account.InWorkspace("$1::uuid", "$2")
+	}
+	if err := tx.QueryRow(ctx, `SELECT `+check, id, p.AccountID).Scan(&member); err != nil {
 		return "", fmt.Errorf("document: read membership: %w", err)
 	}
 	if !member {
-		// A team or project the caller cannot reach is not found; so is a workspace.
-		switch {
-		case p.TeamID != "":
-			return "", &FieldError{Kind: ErrScopeNotFound, Field: "team_id"}
-		case p.ProjectID != "":
-			return "", &FieldError{Kind: ErrScopeNotFound, Field: "project_id"}
+		if field != "" {
+			return "", &FieldError{Kind: ErrScopeNotFound, Field: field}
 		}
 
 		return "", ErrNotFound
@@ -702,7 +709,7 @@ func (s *Service) update(ctx context.Context, tx pgx.Tx, p SaveParams, body map[
 	}
 
 	if p.MoveProject && p.ProjectID != "" {
-		if err := s.checkProject(ctx, tx, cur.WorkspaceID, p.ProjectID); err != nil {
+		if err := s.checkProject(ctx, tx, cur.WorkspaceID, p.ProjectID, p.AccountID); err != nil {
 			return Document{}, nil, nil, err
 		}
 	}
@@ -762,15 +769,17 @@ func (s *Service) update(ctx context.Context, tx pgx.Tx, p SaveParams, body map[
 	return d, cur.Body, conv, nil
 }
 
-// checkProject is that a project a document is moved to exists in the document's workspace.
-// Anything else is the same ErrScopeNotFound a create gives, so a project of another
-// workspace is indistinguishable from none.
-func (s *Service) checkProject(ctx context.Context, tx pgx.Tx, workspaceID, projectID string) error {
+// checkProject is that a project a document is moved to exists in the document's workspace
+// and, for a person's write, is in a team the writer is a member of (ADR 0009). Anything
+// else is the same ErrScopeNotFound a create gives, so another team's project is
+// indistinguishable from none.
+func (s *Service) checkProject(ctx context.Context, tx pgx.Tx, workspaceID, projectID, accountID string) error {
 	var ok bool
 	if err := tx.QueryRow(ctx,
 		`SELECT EXISTS (SELECT 1 FROM project pr JOIN team tm ON tm.id = pr.team_id
-		                 WHERE pr.id = $1::uuid AND tm.workspace_id = $2::uuid)`,
-		projectID, workspaceID,
+		                 WHERE pr.id = $1::uuid AND tm.workspace_id = $2::uuid
+		                   AND ($3::uuid IS NULL OR `+account.InTeam("tm.id", "$3")+`))`,
+		projectID, workspaceID, nilIfEmpty(accountID),
 	).Scan(&ok); err != nil {
 		return fmt.Errorf("document: read project: %w", err)
 	}
@@ -781,10 +790,11 @@ func (s *Service) checkProject(ctx context.Context, tx pgx.Tx, workspaceID, proj
 	return nil
 }
 
-// memberOf is the caller-scoping predicate, for the one place it is composed into a list.
-// lock and the others pass the same two optional scopes as arguments instead.
-const memberOf = `EXISTS (SELECT 1 FROM workspace_member wm
-	         WHERE wm.workspace_id = d.workspace_id AND wm.account_id = %s::uuid)`
+// visible is the caller-scoping predicate on alias d: the document rule of ADR 0009
+// (account.CanSeeDocument), one definition for every read and write here.
+func visible(accountExpr string) string {
+	return account.CanSeeDocument("d", accountExpr)
+}
 
 // lock reads a document FOR UPDATE, archived or not, within the scope given. A document
 // outside it is ErrNotFound.
@@ -794,7 +804,7 @@ func (s *Service) lock(ctx context.Context, tx pgx.Tx, id, workspaceID, accountI
 		`SELECT `+columns+` FROM document d
 		  WHERE d.id = $1::uuid
 		    AND ($2::uuid IS NULL OR d.workspace_id = $2::uuid)
-		    AND ($3::uuid IS NULL OR `+fmt.Sprintf(memberOf, "$3")+`)
+		    AND ($3::uuid IS NULL OR `+visible("$3")+`)
 		    FOR UPDATE OF d`,
 		id, nilIfEmpty(workspaceID), nilIfEmpty(accountID),
 	))

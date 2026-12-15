@@ -1,7 +1,8 @@
 # Realtime — the change feed
 
-`GET /api/v1/ws` upgrades to a WebSocket and pushes a message whenever a ticket in your
-workspace is created, edited, archived or restored. LAM-66. The reasoning is in
+`GET /api/v1/ws` upgrades to a WebSocket and pushes a message whenever something you may see
+changes: a ticket, document, comment and the rest, in a team you are a member of. LAM-66, and
+ADR 0009 for who receives what. The reasoning is in
 [ADR 0005](adr/0005-in-process-change-feed.md); this file is the contract.
 
 It is **not in `openapi.json`**: the OpenAPI document cannot describe an upgrade, so this
@@ -54,7 +55,7 @@ all (the `hello` is always sent). The mapping is one table, `eventPermission` in
 | Needs | Events |
 | --- | --- |
 | `ticket:read` | `ticket.*` (including `ticket.document_linked` / `_unlinked`), `document.*`, `document_folder.*`, `comment.*`, `review_request.*`, `activity.created`, `board.*`, `epic.*`, `sprint.*`, `milestone.*`, `label.*` |
-| `team:read` | `status.*`, `team.updated` |
+| `team:read` | `status.*`, `team.updated`, `team.joined` |
 | `project:read` | `project.updated` |
 
 There is no `document:*` or `board:*` scope: those resources use `ticket:read` over REST
@@ -68,9 +69,26 @@ upgrade, rather than accepted and left silent: a socket that can only ever deliv
 looks healthy while being useless, and an early refusal tells the client author what is
 missing. A token with only `team:read` can connect and receives `status.*` events alone.
 
-**Workspace.** A connection receives the events of the workspace that
-`GET /api/v1/auth/me` reports as `workspace_id`, fixed when the connection is made. Another
-workspace's connection receives nothing.
+**Who receives an event (ADR 0009).** Each event goes only to the accounts that may see what it
+is about, decided when it is sent - not when the socket opened:
+
+| Events | Reach the members of |
+| --- | --- |
+| `ticket.*`, `activity.created` and `comment.*` on a ticket | the ticket's team |
+| `status.*`, `team.updated`, `label.*`, `project.deleted` | the team (`team_id`) |
+| `project.updated`, `board.*`, `epic.*`, `sprint.*`, `milestone.*`, `document_folder.*` | the project's team (`project_id`) |
+| `document.*`, `review_request.*`, and `comment.*` / `activity.created` on a document | whoever may see the document (below) |
+| `ticket.document_linked` / `_unlinked` | whoever may see both the ticket and the document |
+| `dashboard.updated`, `team.joined` | the one account, on every device |
+
+A document filed under a project or a team is its team's; a document with neither is its
+creator's and their teammates' (or, with no creator, the workspace owner's). Deletes are
+addressed by what survives them, so the people who could see the row a moment before hear of
+its going. Someone who joins a team receives its events from that moment, on the sockets they
+already have open (see `team.joined`); nothing of a team reaches anyone outside it. An event
+whose subject cannot be determined is sent to nobody. The connection's workspace, the one
+`GET /api/v1/auth/me` reports, is still where it listens: another workspace's events never
+reach it.
 
 ## Frames
 
@@ -139,13 +157,13 @@ says nothing.
 * A connection whose client reads too slowly — 64 frames queued, or a write stalled for 10
   seconds — is **closed by the server** (abnormal closure, no close frame). Reconnect and list.
 * On server shutdown every connection receives a close frame with status 1001 (going away).
+* Joining a team takes effect at once: no reconnect is needed (ADR 0009).
 * When the credential a connection was opened with ends, the connection receives a close frame
   with status **4401** and a reason (LMFS-68): `account_deleted` (`DELETE /accounts/me`, every
   socket of the account on every device), `signed_out` (`POST /auth/logout`, the sockets of that
   one session) or `token_revoked` (`DELETE /auth/tokens/{id}`, the sockets of that token). Do not
   reconnect with the same credential: the handshake answers `401`. Show sign-in instead. A
-  session that simply expires, or a change of membership, is still noticed only at the next
-  connect.
+  session that simply expires is still noticed only at the next connect.
 * A client that sees any other close or error: reconnect with backoff, wait for `hello`, list.
 
 ## Status events (LAM-83)
@@ -159,7 +177,7 @@ remove on `status_id`; there is no version, so re-list on doubt.
 
 ## Team and project events (LAM-149, LAM-199)
 
-`team.updated` (from `PUT /teams/{id}`, and since LAM-199 also from `POST /teams`, so a new team reaches other open clients; an idempotent replay announces nothing) carries `type`, `actor_id`, `at`, `team_id` and `team` (the whole
+`team.updated` (from `PUT /teams/{id}`, and since LAM-199 also from `POST /teams`, so a new team reaches the creator's other open clients - nobody else is in it yet; an idempotent replay announces nothing) carries `type`, `actor_id`, `at`, `team_id` and `team` (the whole
 `TeamBody`). `project.updated` (from `PUT /projects/{id}` and `POST /projects`, likewise) carries `type`, `actor_id`, `at`, `team_id`,
 `project_id` and `project` (the whole `ProjectBody`; on a rename `board_id` is null and `columns` empty, as on
 `GET /projects/{id}`, so keep the board you already have; on a create it is the body the POST returned). Neither has a
@@ -313,12 +331,24 @@ column, each publish theirs too. On doubt, re-list.
 
 ## Dashboard events
 
-`dashboard.updated` carries `version` and `dashboard`, the body of `GET /dashboard` whole. It is the
-one event that does not go to the whole workspace: a dashboard is its owner's alone, so only
-connections signed in as that account receive it, on every device (`Hub.PublishTo`). Apply it when
+`dashboard.updated` carries `version` and `dashboard`, the body of `GET /dashboard` whole. A
+dashboard is its owner's alone, so only connections signed in as that account receive it, on
+every device (`Hub.PublishTo`). Apply it when
 its version is newer than your copy. The MCP dashboard tools announce the same frame, which is how a
 change an agent makes shows up in the open app. A change that leaves the dashboard as it was is not
 announced. Needs `ticket:read`.
+
+## Team joined (ADR 0009)
+
+`team.joined` carries `type`, `actor_id` (the joiner), `at` (server time), `team_id` and `team` -
+the whole `TeamBody`, `my_role` included. It is sent to the joining account's own connections,
+on every device, after `POST /teams/join` made them a member (not when they were one already),
+and to nobody else. **On `team.joined`, list again** - teams, projects, and whatever else you
+hold: every list you have was made before you could see this team. Events of the team reach the
+same connections from then on, with no reconnect. Needs `team:read`.
+
+`team.updated` goes to every member, so its `team.my_role` is null; read your role from the
+lists or from `team.joined`.
 
 ## Not here yet
 

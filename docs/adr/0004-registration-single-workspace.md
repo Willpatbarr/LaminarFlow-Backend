@@ -1,6 +1,8 @@
 # 4. Registration in a single-workspace model — join the workspace, no approval step yet
 
-Status: Accepted — 2026-10-13 (LAM-61)
+Status: Accepted — 2026-10-13 (LAM-61). §1's "can read everything in it", and the first
+Consequence, superseded by [ADR 0009](0009-team-membership-and-invite-codes.md): a new account
+joins the workspace and no team.
 
 ## Context
 

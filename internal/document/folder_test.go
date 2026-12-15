@@ -11,8 +11,9 @@ import (
 // Document folders (0053): a project's tree, filing documents in it, and deleting a folder
 // without deleting anything it held.
 
-// folderProject makes a team and a project in ws and returns the project's id.
-func folderProject(t *testing.T, pool *pgxpool.Pool, ws, name string) string {
+// folderProject makes a team and a project in ws and returns the project's id. members
+// join the team (ADR 0009: a project's folders are its team's members').
+func folderProject(t *testing.T, pool *pgxpool.Pool, ws, name string, members ...string) string {
 	t.Helper()
 
 	ctx := context.Background()
@@ -28,6 +29,9 @@ func folderProject(t *testing.T, pool *pgxpool.Pool, ws, name string) string {
 		t.Fatalf("project: %v", err)
 	}
 	t.Cleanup(func() { pool.Exec(ctx, `DELETE FROM team WHERE id = $1::uuid`, team) })
+	for _, m := range members {
+		joinTeam(t, pool, team, m)
+	}
 
 	return project
 }
@@ -52,8 +56,8 @@ func TestFoldersNestWithinOneProject(t *testing.T) {
 	me := member(t, pool, ws, "folder-nest@example.test")
 	svc := NewService(pool)
 
-	project := folderProject(t, pool, ws, "Folders nest")
-	other := folderProject(t, pool, ws, "Folders other")
+	project := folderProject(t, pool, ws, "Folders nest", me)
+	other := folderProject(t, pool, ws, "Folders other", me)
 
 	specs := mustFolder(t, svc, me, project, "", "Specs")
 	if specs.ParentID != nil || specs.ProjectID != project || specs.WorkspaceID != ws {
@@ -96,7 +100,7 @@ func TestAFolderCannotMoveIntoItself(t *testing.T) {
 	ws := defaultWorkspace(t, pool)
 	me := member(t, pool, ws, "folder-cycle@example.test")
 	svc := NewService(pool)
-	project := folderProject(t, pool, ws, "Folders cycle")
+	project := folderProject(t, pool, ws, "Folders cycle", me)
 
 	a := mustFolder(t, svc, me, project, "", "A")
 	b := mustFolder(t, svc, me, project, a.ID, "B")
@@ -130,8 +134,8 @@ func TestDocumentsAreFiledInTheirProjectsFolders(t *testing.T) {
 	ws := defaultWorkspace(t, pool)
 	me := member(t, pool, ws, "folder-file@example.test")
 	svc := NewService(pool)
-	project := folderProject(t, pool, ws, "Folders file")
-	other := folderProject(t, pool, ws, "Folders file other")
+	project := folderProject(t, pool, ws, "Folders file", me)
+	other := folderProject(t, pool, ws, "Folders file other", me)
 
 	specs := mustFolder(t, svc, me, project, "", "Specs")
 	theirs := mustFolder(t, svc, me, other, "", "Theirs")
@@ -195,7 +199,7 @@ func TestDeletingAFolderMovesWhatItHeldUpALevel(t *testing.T) {
 	ws := defaultWorkspace(t, pool)
 	me := member(t, pool, ws, "folder-delete@example.test")
 	svc := NewService(pool)
-	project := folderProject(t, pool, ws, "Folders delete")
+	project := folderProject(t, pool, ws, "Folders delete", me)
 
 	outer := mustFolder(t, svc, me, project, "", "Outer")
 	middle := mustFolder(t, svc, me, project, outer.ID, "Middle")
@@ -260,8 +264,8 @@ func TestTheSchemaKeepsFoldersHonest(t *testing.T) {
 	ws := defaultWorkspace(t, pool)
 	me := member(t, pool, ws, "folder-schema@example.test")
 	svc := NewService(pool)
-	project := folderProject(t, pool, ws, "Folders schema")
-	other := folderProject(t, pool, ws, "Folders schema other")
+	project := folderProject(t, pool, ws, "Folders schema", me)
+	other := folderProject(t, pool, ws, "Folders schema other", me)
 
 	parent := mustFolder(t, svc, me, project, "", "Parent")
 	child := mustFolder(t, svc, me, project, parent.ID, "Child")

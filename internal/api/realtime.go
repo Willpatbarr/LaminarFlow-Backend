@@ -118,6 +118,122 @@ var eventPermission = map[string]auth.Permission{
 	realtime.ActivityCreated: auth.TicketRead,
 
 	realtime.DashboardUpdated: auth.TicketRead,
+
+	// ADR 0009. The account's own news; a token that may list teams may be told to re-list.
+	realtime.TeamJoined: auth.TeamRead,
+}
+
+// ADR 0009. Who may receive an event is decided per event, at send time: the hub asks
+// feedAudience once with every connected account of the workspace, and delivers to those
+// that may see what the event is about. eventAudience says what that is, for each type -
+// the ids an account must be able to see - and like eventPermission it is exhaustive:
+// TestEveryEventTypeHasAnAudience fails when a type has no row. A type with no row, or a
+// row that names nothing for this event, reaches nobody.
+//
+// Deletes name what survives them: a label, status or project delete names its team, a
+// board, epic, sprint, milestone or folder delete its project, a comment delete its
+// parent - so the audience is the same people who could see the row a moment before.
+// dashboard.updated and team.joined go only to one account, through PublishTo, and have
+// no audience here: published workspace-wide by mistake, they reach nobody.
+var eventAudience = map[string]func(realtime.Event) account.Scope{
+	realtime.TicketCreated:    audByTicket,
+	realtime.TicketUpdated:    audByTicket,
+	realtime.TicketArchived:   audByTicket,
+	realtime.TicketUnarchived: audByTicket,
+
+	realtime.StatusCreated: audByTeam,
+	realtime.StatusUpdated: audByTeam,
+	realtime.StatusDeleted: audByTeam,
+
+	realtime.TeamUpdated:    audByTeam,
+	realtime.ProjectUpdated: audByProject,
+	realtime.ProjectDeleted: audByTeam, // the project row is gone; its team is not
+
+	realtime.BoardCreated:       audByProject,
+	realtime.BoardUpdated:       audByProject,
+	realtime.BoardDeleted:       audByProject,
+	realtime.BoardColumnUpdated: audByProject,
+
+	realtime.EpicCreated:      audByProject,
+	realtime.EpicUpdated:      audByProject,
+	realtime.EpicDeleted:      audByProject,
+	realtime.SprintCreated:    audByProject,
+	realtime.SprintUpdated:    audByProject,
+	realtime.SprintDeleted:    audByProject,
+	realtime.MilestoneCreated: audByProject,
+	realtime.MilestoneUpdated: audByProject,
+	realtime.MilestoneDeleted: audByProject,
+	realtime.LabelCreated:     audByTeam,
+	realtime.LabelUpdated:     audByTeam,
+	realtime.LabelDeleted:     audByTeam,
+
+	realtime.DocumentFolderCreated: audByProject,
+	realtime.DocumentFolderUpdated: audByProject,
+	realtime.DocumentFolderDeleted: audByProject,
+
+	realtime.DocumentCreated:    audByDocument,
+	realtime.DocumentUpdated:    audByDocument,
+	realtime.DocumentArchived:   audByDocument,
+	realtime.DocumentUnarchived: audByDocument,
+
+	// Both ends: someone who can see the ticket but not the document learns nothing of it.
+	realtime.TicketDocumentLinked:   audByTicketAndDocument,
+	realtime.TicketDocumentUnlinked: audByTicketAndDocument,
+
+	realtime.CommentCreated: audByParent,
+	realtime.CommentUpdated: audByParent,
+	realtime.CommentDeleted: audByParent,
+
+	realtime.ReviewRequestCreated: audByDocument,
+	realtime.ReviewRequestUpdated: audByDocument,
+
+	realtime.ActivityCreated: audByParent,
+
+	realtime.DashboardUpdated: audNobody,
+	realtime.TeamJoined:       audNobody,
+}
+
+func audByTicket(ev realtime.Event) account.Scope   { return account.Scope{TicketID: ev.TicketID} }
+func audByTeam(ev realtime.Event) account.Scope     { return account.Scope{TeamID: ev.TeamID} }
+func audByProject(ev realtime.Event) account.Scope  { return account.Scope{ProjectID: ev.ProjectID} }
+func audByDocument(ev realtime.Event) account.Scope { return account.Scope{DocumentID: ev.DocumentID} }
+func audNobody(realtime.Event) account.Scope        { return account.Scope{} }
+
+func audByTicketAndDocument(ev realtime.Event) account.Scope {
+	if ev.TicketID == "" || ev.DocumentID == "" {
+		return account.Scope{}
+	}
+
+	return account.Scope{TicketID: ev.TicketID, DocumentID: ev.DocumentID}
+}
+
+// audByParent is a comment's or an activity entry's ticket or document, exactly one.
+func audByParent(ev realtime.Event) account.Scope {
+	switch {
+	case ev.TicketID != "" && ev.DocumentID == "":
+		return account.Scope{TicketID: ev.TicketID}
+	case ev.DocumentID != "" && ev.TicketID == "":
+		return account.Scope{DocumentID: ev.DocumentID}
+	}
+
+	return account.Scope{}
+}
+
+// feedAudience is the hub's Audience: the event's scope by type, then one lookup.
+func feedAudience(accounts *account.Service) realtime.Audience {
+	return func(ctx context.Context, ev realtime.Event, candidates []string) (map[string]bool, error) {
+		scope, ok := eventAudience[ev.Type]
+		if !ok {
+			return nil, nil
+		}
+
+		sc := scope(ev)
+		if sc.IsZero() {
+			return nil, nil
+		}
+
+		return accounts.Audience(ctx, sc, candidates)
+	}
 }
 
 // feedFilter is the hub's allow function for one identity: nil (everything) for a session.
@@ -409,6 +525,9 @@ func (f ticketFeed) publishTeam(workspaceID, actorID string, t team.Team) {
 	if f.hub == nil {
 		return
 	}
+
+	// The event goes to every member; the actor's role is not theirs (my_role is null).
+	t.MyRole = ""
 
 	f.hub.Publish(workspaceID, realtime.Event{
 		Type:    realtime.TeamUpdated,

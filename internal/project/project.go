@@ -32,6 +32,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/account"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/search"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/team"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/textlimit"
@@ -180,9 +181,7 @@ func (s *Service) Create(ctx context.Context, accountID string, p CreateParams) 
 	err = tx.QueryRow(ctx,
 		`SELECT tm.workspace_id::text
 		   FROM team tm
-		   JOIN workspace_member wm
-		        ON wm.workspace_id = tm.workspace_id AND wm.account_id = $2::uuid
-		  WHERE tm.id = $1::uuid`,
+		  WHERE `+account.InTeam("tm.id", "$2::uuid")+` AND tm.id = $1::uuid`,
 		p.TeamID, accountID,
 	).Scan(&workspaceID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -202,9 +201,7 @@ func (s *Service) Create(ctx context.Context, accountID string, p CreateParams) 
 		`INSERT INTO project (team_id, name, key)
 		 SELECT tm.id, $2, $4
 		   FROM team tm
-		   JOIN workspace_member wm
-		        ON wm.workspace_id = tm.workspace_id AND wm.account_id = $3::uuid
-		  WHERE tm.id = $1::uuid
+		  WHERE `+account.InTeam("tm.id", "$3::uuid")+` AND tm.id = $1::uuid
 		 RETURNING id::text, team_id::text, name, coalesce(key, ''), created_at, updated_at`,
 		p.TeamID, p.Name, accountID, key,
 	).Scan(&pr.ID, &pr.TeamID, &pr.Name, &pr.Key, &pr.CreatedAt, &pr.UpdatedAt)
@@ -253,8 +250,7 @@ func (s *Service) Get(ctx context.Context, accountID, id string) (Project, error
 		`SELECT p.id::text, p.team_id::text, p.name, coalesce(p.key, ''), p.created_at, p.updated_at
 		   FROM project p
 		   JOIN team tm ON tm.id = p.team_id
-		   JOIN workspace_member wm
-		        ON wm.workspace_id = tm.workspace_id AND wm.account_id = $2::uuid
+		   AND `+account.InTeam("tm.id", "$2::uuid")+`
 		  WHERE p.id = $1::uuid`,
 		id, accountID,
 	).Scan(&pr.ID, &pr.TeamID, &pr.Name, &pr.Key, &pr.CreatedAt, &pr.UpdatedAt)
@@ -315,8 +311,7 @@ func (s *Service) Update(ctx context.Context, accountID, id string, p UpdatePara
 			`SELECT tm.workspace_id::text
 			   FROM project p
 			   JOIN team tm ON tm.id = p.team_id
-			   JOIN workspace_member wm
-			        ON wm.workspace_id = tm.workspace_id AND wm.account_id = $2::uuid
+			   AND `+account.InTeam("tm.id", "$2::uuid")+`
 			  WHERE p.id = $1::uuid`,
 			id, accountID,
 		).Scan(&workspaceID)
@@ -342,9 +337,7 @@ func (s *Service) Update(ctx context.Context, accountID, id string, p UpdatePara
 		    SET name = $2, key = coalesce($4, p.key), updated_at = now()
 		  WHERE p.id = $1::uuid
 		    AND EXISTS (SELECT 1 FROM team tm
-		                  JOIN workspace_member wm
-		                    ON wm.workspace_id = tm.workspace_id AND wm.account_id = $3::uuid
-		                 WHERE tm.id = p.team_id)`,
+		                 WHERE `+account.InTeam("tm.id", "$3::uuid")+` AND tm.id = p.team_id)`,
 		id, p.Name, accountID, p.Key)
 	if err != nil {
 		return Project{}, fmt.Errorf("project: update: %w", err)

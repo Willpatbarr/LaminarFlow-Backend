@@ -37,3 +37,14 @@ func TestNoTeamSQLOutsideThisPackage(t *testing.T) {
 		Fixtures: []string{"account", "aspect", "document", "migrate", "search", "setting", "ticket"},
 	})
 }
+
+// ADR 0009. An invite code grants its team to whoever holds it, so it is read and written
+// here alone: InviteCode, ReplaceInviteCode and Join. No other package - no export, no
+// event, no team body - can name the table, which is how the code stays out of them.
+func TestNoInviteCodeSQLOutsideThisPackage(t *testing.T) {
+	sqlguard.Assert(t, sqlguard.Rule{
+		Owner:    "team",
+		Tables:   []string{"team_invite_code"},
+		Fixtures: []string{"migrate"},
+	})
+}

@@ -16,6 +16,8 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/account"
 )
 
 // LinkedDocument is a document as a ticket lists it: enough to render a row, not the body.
@@ -63,8 +65,9 @@ type LinkResult struct {
 // absent here and from the other statements in this file, on purpose.
 //
 // The document is read here, not through internal/document: the check is one predicate
-// (same workspace as the ticket) that has to be in the same statement as the insert, or a
-// document moved between the check and the write would be linked across workspaces.
+// (same workspace as the ticket, and a document the caller may see - ADR 0009) that has to
+// be in the same statement as the insert, or a document moved between the check and the
+// write would be linked across workspaces.
 func (s *Service) LinkDocument(ctx context.Context, accountID, ticketID, documentID string) (LinkResult, error) {
 	var project *string
 	var inserted int
@@ -75,7 +78,8 @@ func (s *Service) LinkDocument(ctx context.Context, accountID, ticketID, documen
 		              JOIN document d ON d.workspace_id = (
 		                   SELECT tm.workspace_id FROM project p JOIN team tm ON tm.id = p.team_id
 		                    WHERE p.id = t.project_id)
-		             WHERE t.id = $1::uuid AND d.id = $2::uuid AND `+callerCanReach+`),
+		             WHERE t.id = $1::uuid AND d.id = $2::uuid AND `+callerCanReach+`
+		               AND `+account.CanSeeDocument("d", "$ACCOUNT")+`),
 		        ins AS (
 		            INSERT INTO ticket_document (ticket_id, document_id, created_by)
 		            SELECT ticket_id, document_id, $3::uuid FROM ok
@@ -153,6 +157,7 @@ func (s *Service) LinkedDocuments(ctx context.Context, accountID, ticketID strin
 		          JOIN ticket_document td ON td.ticket_id = t.id
 		          JOIN document d ON d.id = td.document_id
 		         WHERE t.id = $1::uuid AND `+callerCanReach+`
+		           AND `+account.CanSeeDocument("d", "$ACCOUNT")+`
 		         ORDER BY td.created_at, d.id`, "$2"),
 		ticketID, accountID)
 	if err != nil {

@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/account"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/auth"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/document"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/filter"
@@ -204,7 +205,7 @@ func (s *Service) CreateReview(ctx context.Context, accountID string, p ReviewPa
 	}
 	defer tx.Rollback(ctx)
 
-	if err := s.checkReviewers(ctx, tx, workspaceID, p.ReviewerIDs); err != nil {
+	if err := s.checkReviewers(ctx, tx, p.DocumentID, p.ReviewerIDs); err != nil {
 		return ReviewRequest{}, false, err
 	}
 
@@ -291,12 +292,14 @@ func (s *Service) CreateReview(ctx context.Context, accountID string, p ReviewPa
 	return out, false, nil
 }
 
-// checkReviewers proves every reviewer is a member of the document's workspace, naming the
-// first one who is not by its position in the request.
-func (s *Service) checkReviewers(ctx context.Context, tx pgx.Tx, workspaceID string, ids []string) error {
+// checkReviewers proves every reviewer may see the document - for a team's document, is a
+// member of that team (ADR 0009) - naming the first one who may not by its position in the
+// request. A reviewer outside the team is refused the same way an unknown account is.
+func (s *Service) checkReviewers(ctx context.Context, tx pgx.Tx, documentID string, ids []string) error {
 	rows, err := tx.Query(ctx,
-		`SELECT account_id::text FROM workspace_member
-		  WHERE workspace_id = $1::uuid AND account_id = ANY($2::uuid[])`, workspaceID, ids)
+		`SELECT r::text FROM unnest($2::uuid[]) AS r
+		   JOIN document d ON d.id = $1::uuid
+		  WHERE `+account.CanSeeDocument("d", "r"), documentID, ids)
 	if err != nil {
 		return fmt.Errorf("comment: reviewer membership: %w", err)
 	}
@@ -328,8 +331,8 @@ func (s *Service) replay(ctx context.Context, q querier, accountID, key string) 
 	var r ReviewRequest
 	var review bool
 	err := q.QueryRow(ctx,
-		`SELECT `+reviewColumns+`, c.review_status IS NOT NULL FROM `+from+`
-		  WHERE c.author_id = $1::uuid AND c.idempotency_key = $2`, accountID, key,
+		expand(`SELECT `+reviewColumns+`, c.review_status IS NOT NULL FROM `+from+`
+		  WHERE c.author_id = $1::uuid AND c.idempotency_key = $2 AND `+visibleParent, "$1"), accountID, key,
 	).Scan(append(r.dest(), &review)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ReviewRequest{}, ErrNotFound

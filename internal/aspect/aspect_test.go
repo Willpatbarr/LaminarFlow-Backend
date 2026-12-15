@@ -118,6 +118,9 @@ func newWorld(t *testing.T) world {
 
 	w.team = one(`INSERT INTO team (workspace_id, name) VALUES ($1::uuid, 'Platform')
 	              RETURNING id::text`, w.workspace)
+	// ADR 0009: a team's aspect types are its members'. The outsider is in no team here.
+	one(`INSERT INTO team_member (team_id, account_id, role)
+	     VALUES ($1::uuid, $2::uuid, 'member') RETURNING account_id::text`, w.team, w.member)
 
 	return w
 }
@@ -502,6 +505,10 @@ func TestImportRoundTripsBetweenTeamsWithFreshIDs(t *testing.T) {
 
 	var other string
 	if err := w.pool.QueryRow(ctx, `INSERT INTO team (workspace_id, name) VALUES ($1::uuid, 'Other team') RETURNING id::text`, w.workspace).Scan(&other); err != nil {
+		t.Fatal(err)
+	}
+	// ADR 0009: importing into a team needs membership of it.
+	if _, err := w.pool.Exec(ctx, `INSERT INTO team_member (team_id, account_id, role) VALUES ($1::uuid, $2::uuid, 'member')`, other, w.member); err != nil {
 		t.Fatal(err)
 	}
 

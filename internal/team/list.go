@@ -1,6 +1,6 @@
 /*
 ╔═ list.go ═════════════════════════════════════════════════════════════════════════════
-║  team · one page of the workspace's teams, statuses included
+║  team · one page of the caller's teams, statuses included
 ╠═ declares ════════════════════════════════════════════════════════════════════════════
 ║      ListParams      struct
 ║      Page            struct
@@ -72,9 +72,10 @@ type Page struct {
 │      2 teams, 3 statuses each  →  2 Teams, 6 Statuses
 */
 
-// List scopes to the caller's workspace - account.WorkspaceOf, the same answer `me`
-// gives - before the filter is consulted. Fields has no workspace field, so no body can
-// widen it (conventions §5).
+// List is the teams the caller is a member of (ADR 0009; it was the caller's whole
+// workspace before), scoped before the filter is consulted. Fields has no membership
+// field, so no body can widen it (conventions §5). An account in no team gets an empty
+// page.
 //
 // Statuses come from a second statement keyed on the page's team ids, not a join: a
 // join repeats the team columns per status and makes LIMIT count statuses, so a page of
@@ -92,9 +93,9 @@ func (s *Service) List(ctx context.Context, accountID string, p ListParams) (Pag
 	args = append(args, plan.Limit+1)
 
 	query := `SELECT tm.id::text, tm.workspace_id::text, tm.name, tm.created_at, tm.updated_at, ` +
-		strings.Join(plan.Keys, ", ") + `
+		account.RoleIn("tm.id", "$1") + `, ` + strings.Join(plan.Keys, ", ") + `
 	            FROM team tm
-	           WHERE tm.workspace_id = ` + account.WorkspaceOf("$1::uuid") + `
+	           WHERE ` + account.InTeam("tm.id", "$1") + `
 	             AND (` + plan.Where + `) ` +
 		plan.Order + ` LIMIT $` + strconv.Itoa(len(args))
 
@@ -115,7 +116,7 @@ func (s *Service) List(ctx context.Context, accountID string, p ListParams) (Pag
 			key = make([]*string, len(plan.Keys))
 		)
 
-		dest := []any{&t.ID, &t.WorkspaceID, &t.Name, &t.CreatedAt, &t.UpdatedAt}
+		dest := []any{&t.ID, &t.WorkspaceID, &t.Name, &t.CreatedAt, &t.UpdatedAt, &t.MyRole}
 		for i := range key {
 			dest = append(dest, &key[i])
 		}

@@ -37,6 +37,7 @@ func TestFindReachesEverySourceOfTheFixture(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t, pool)
 	who := member(t, pool)
+	f.join(t, pool, who)
 
 	svc := search.NewService(pool)
 	if _, err := svc.Rebuild(ctx); err != nil {
@@ -73,6 +74,7 @@ func TestFindEscapesBeforeMarking(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t, pool)
 	who := member(t, pool)
+	f.join(t, pool, who)
 
 	if _, err := pool.Exec(ctx,
 		`UPDATE ticket SET description = $2 WHERE id = $1::uuid`, f.ticket,
@@ -152,8 +154,9 @@ func TestProjectRowsAreExclusiveAndCascade(t *testing.T) {
 func TestFindIsAnIndexedQuery(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()
-	newFixture(t, pool)
+	f := newFixture(t, pool)
 	who := member(t, pool)
+	f.join(t, pool, who)
 
 	if _, err := search.NewService(pool).Rebuild(ctx); err != nil {
 		t.Fatalf("rebuild: %v", err)
@@ -203,6 +206,7 @@ func TestFindMedianLatency(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t, pool)
 	who := member(t, pool)
+	f.join(t, pool, who)
 
 	if _, err := pool.Exec(ctx,
 		`INSERT INTO ticket (project_id, title, description)

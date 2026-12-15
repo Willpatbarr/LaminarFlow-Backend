@@ -387,7 +387,10 @@ func TestMCPAStaleWriteIsAConflictTheAgentCanRead(t *testing.T) {
 func TestMCPCreatesATeamAndAProject(t *testing.T) {
 	f := newFeed(t)
 	cs := f.agent(t, "team:read", "team:write", "project:read", "project:write")
-	watcher := f.open(t, f.cookie(f.sarahC))
+	// ADR 0009: a new team is its creator's alone, so the creator's other tab hears of it.
+	// Sarah, Will's teammate elsewhere, does not - checked at the end.
+	watcher := f.open(t, f.cookie(f.willC))
+	sarah := f.open(t, f.cookie(f.sarahC))
 
 	var tm teamBody
 	mcpOK(t, cs, "create_team", map[string]any{"name": "Growth"}, &tm)
@@ -430,6 +433,7 @@ func TestMCPCreatesATeamAndAProject(t *testing.T) {
 	if text, isErr := mcpCall(t, cs, "create_project", map[string]any{"team_id": "00000000-0000-4000-8000-000000000000", "name": "Lost"}); !isErr || errorCode(t, text) != CodeProjectNotFound {
 		t.Errorf("a project in no team: %s (isError %v), want %s", text, isErr, CodeProjectNotFound)
 	}
+	expectSilence(t, sarah)
 }
 
 func TestMCPCreateTeamAndProjectNeedTheirScopes(t *testing.T) {
@@ -458,10 +462,14 @@ func TestMCPCreateTeamAndProjectNeedTheirScopes(t *testing.T) {
 }
 
 // LAM-199. The REST creates announce on the same feed, through the same publishers as the
-// tools, so an open browser learns of a team or project made anywhere; a keyed replay does not.
+// tools, so the creator's open browsers learn of a team or project made anywhere; a keyed
+// replay does not. Since ADR 0009 nobody outside the new team hears of it.
 func TestRESTTeamAndProjectCreatesAreAnnounced(t *testing.T) {
 	f := newFeed(t)
-	watcher := f.open(t, f.cookie(f.sarahC))
+	// ADR 0009: the creator's other tab hears of the new team; a teammate from another team
+	// does not.
+	watcher := f.open(t, f.cookie(f.willC))
+	sarah := f.open(t, f.cookie(f.sarahC))
 
 	rec := call(t, f.mux, http.MethodPost, V1+"/teams", map[string]any{"workspace_id": f.team(t).WorkspaceID, "name": "Support"}, f.willC)
 	if rec.Code/100 != 2 {
@@ -482,6 +490,7 @@ func TestRESTTeamAndProjectCreatesAreAnnounced(t *testing.T) {
 	if ev := readEvent(t, watcher); ev.Type != "project.updated" || ev.ProjectID != pr.ID || ev.TeamID != tm.ID {
 		t.Errorf("after POST /projects the feed said %+v", ev)
 	}
+	expectSilence(t, sarah)
 }
 
 // LBE-71. list_tickets with team_id covers every project of the team, not only the first page

@@ -366,3 +366,84 @@ func TestDeletingTwiceIsNotFound(t *testing.T) {
 		t.Errorf("second delete = %v, want ErrNotFound", err)
 	}
 }
+
+// ADR 0009. Deleting a team's only owner is never blocked: the earliest admin becomes the
+// owner, otherwise the earliest member, and a team with nobody left stays as it is. A team
+// that has another owner is not touched.
+func TestDeletingAnOnlyOwnerPromotesAnHeir(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+
+	person := func(name string) string {
+		t.Helper()
+		var id string
+		if err := w.pool.QueryRow(ctx, `INSERT INTO account (email, password_hash, display_name)
+		     VALUES ($1 || '-' || gen_random_uuid() || '@x.com', 'h', $1) RETURNING id::text`, name).Scan(&id); err != nil {
+			t.Fatalf("account: %v", err)
+		}
+		return id
+	}
+	team := func(name string) string {
+		t.Helper()
+		var id string
+		if err := w.pool.QueryRow(ctx, `INSERT INTO team (workspace_id, name)
+		     SELECT workspace_id, $1 FROM team WHERE id = $2::uuid RETURNING id::text`, name, w.team).Scan(&id); err != nil {
+			t.Fatalf("team: %v", err)
+		}
+		return id
+	}
+	member := func(team, account, role, at string) {
+		t.Helper()
+		if _, err := w.pool.Exec(ctx, `INSERT INTO team_member (team_id, account_id, role, created_at)
+		     VALUES ($1::uuid, $2::uuid, $3, $4::timestamptz)`, team, account, role, at); err != nil {
+			t.Fatalf("member: %v", err)
+		}
+	}
+	role := func(team, account string) string {
+		t.Helper()
+		var r string
+		_ = w.pool.QueryRow(ctx, `SELECT role FROM team_member WHERE team_id = $1::uuid AND account_id = $2::uuid`, team, account).Scan(&r)
+		return r
+	}
+
+	early, admin, laterAdmin := person("early"), person("admin"), person("later-admin")
+
+	withAdmin := team("With admin")
+	member(withAdmin, w.leaver, "owner", "2026-01-01")
+	member(withAdmin, early, "member", "2026-01-02")
+	member(withAdmin, laterAdmin, "admin", "2026-01-05")
+	member(withAdmin, admin, "admin", "2026-01-03")
+
+	membersOnly := team("Members only")
+	member(membersOnly, w.leaver, "owner", "2026-01-01")
+	member(membersOnly, admin, "member", "2026-01-04")
+	member(membersOnly, early, "member", "2026-01-02")
+
+	coOwned := team("Co-owned")
+	member(coOwned, w.leaver, "owner", "2026-01-01")
+	member(coOwned, early, "owner", "2026-01-02")
+	member(coOwned, admin, "member", "2026-01-03")
+
+	alone := team("Alone")
+	member(alone, w.leaver, "owner", "2026-01-01")
+
+	if _, err := w.svc.Delete(ctx, w.leaver); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+
+	for _, tc := range []struct{ team, account, want, why string }{
+		{withAdmin, admin, "owner", "the earliest admin is promoted"},
+		{withAdmin, laterAdmin, "admin", "a later admin is not"},
+		{withAdmin, early, "member", "an earlier plain member is not, while an admin exists"},
+		{membersOnly, early, "owner", "with no admin, the earliest member is promoted"},
+		{membersOnly, admin, "member", "a later member is not"},
+		{coOwned, admin, "member", "a team with another owner is untouched"},
+	} {
+		if got := role(tc.team, tc.account); got != tc.want {
+			t.Errorf("%s: role = %q, want %q", tc.why, got, tc.want)
+		}
+	}
+	if n := w.count(t, `SELECT count(*) FROM team WHERE id = $1::uuid`, alone); n != 1 {
+		t.Error("a team its last member left was deleted")
+	}
+}

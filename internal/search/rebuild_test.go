@@ -159,8 +159,11 @@ func newFixture(t *testing.T, pool *pgxpool.Pool) fixture {
 	                 VALUES ($1::uuid, 'Fix login', 'The button does nothing')
 	                 RETURNING id::text`, f.project)
 
+	// Filed under the team, so its members find it (ADR 0009: a workspace document with
+	// no creator is its workspace owner's alone).
 	docID, err := document.NewService(pool).Save(ctx, document.SaveParams{
 		WorkspaceID: f.workspace,
+		TeamID:      f.team,
 		Title:       "User Service",
 		Body:        map[string]any{"f_summary": "Handles sign in"},
 	})
@@ -175,6 +178,18 @@ func newFixture(t *testing.T, pool *pgxpool.Pool) fixture {
 	                     VALUES ($1::uuid, 'Needs a sequence diagram') RETURNING id::text`, f.doc)
 
 	return f
+}
+
+// join makes who a member of the fixture's team (ADR 0009), so what the fixture made is
+// theirs to find.
+func (f fixture) join(t *testing.T, pool *pgxpool.Pool, who string) {
+	t.Helper()
+
+	if _, err := pool.Exec(context.Background(),
+		`INSERT INTO team_member (team_id, account_id, role) VALUES ($1::uuid, $2::uuid, 'member')`,
+		f.team, who); err != nil {
+		t.Fatalf("join the fixture's team: %v", err)
+	}
 }
 
 // LAM-45's central assertion, and the reason the rebuild exists at all: if the rebuild

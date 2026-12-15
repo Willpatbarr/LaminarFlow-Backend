@@ -20,7 +20,7 @@ func (s *Service) Get(ctx context.Context, accountID, id string) (Document, erro
 	var d Document
 	err := d.scan(s.pool.QueryRow(ctx,
 		`SELECT `+columns+` FROM document d
-		  WHERE d.id = $1::uuid AND d.archived_at IS NULL AND `+fmt.Sprintf(memberOf, "$2"),
+		  WHERE d.id = $1::uuid AND d.archived_at IS NULL AND `+visible("$2"),
 		id, accountID,
 	))
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -181,7 +181,7 @@ func (s *Service) List(ctx context.Context, accountID string, p ListParams) (Pag
 	rows, err := s.pool.Query(ctx,
 		`SELECT `+columns+`, `+strings.Join(plan.Keys, ", ")+`
 		   FROM document d
-		  WHERE (d.archived_at IS NOT NULL) = $2 AND `+fmt.Sprintf(memberOf, "$1")+` AND (`+plan.Where+`) `+
+		  WHERE (d.archived_at IS NOT NULL) = $2 AND `+visible("$1")+` AND (`+plan.Where+`) `+
 			plan.Order+` LIMIT $`+strconv.Itoa(len(args)), args...)
 	if err != nil {
 		return Page{}, fmt.Errorf("document: list: %w", err)
@@ -239,7 +239,7 @@ func (s *Service) List(ctx context.Context, accountID string, p ListParams) (Pag
 func (s *Service) CountTypeUsage(ctx context.Context, accountID, aspectTypeID string) (total, archived int, err error) {
 	err = s.pool.QueryRow(ctx,
 		`SELECT count(*), count(*) FILTER (WHERE d.archived_at IS NOT NULL) FROM document d
-		  WHERE d.aspect_type_id = $1::uuid AND `+fmt.Sprintf(memberOf, "$2"),
+		  WHERE d.aspect_type_id = $1::uuid AND `+visible("$2"),
 		aspectTypeID, accountID,
 	).Scan(&total, &archived)
 	if err != nil {
@@ -257,7 +257,7 @@ func (s *Service) CountFieldUsage(ctx context.Context, accountID, aspectTypeID, 
 	var n int
 	err := s.pool.QueryRow(ctx,
 		`SELECT count(*) FROM document d
-		  WHERE d.aspect_type_id = $1::uuid AND d.body ? $2 AND `+fmt.Sprintf(memberOf, "$3"),
+		  WHERE d.aspect_type_id = $1::uuid AND d.body ? $2 AND `+visible("$3"),
 		aspectTypeID, fieldID, accountID,
 	).Scan(&n)
 	if err != nil {
@@ -274,7 +274,7 @@ func (s *Service) CountFieldUsage(ctx context.Context, accountID, aspectTypeID, 
 // is stable.
 func (s *Service) Export(ctx context.Context, tx pgx.Tx, accountID string) ([]Document, error) {
 	rows, err := tx.Query(ctx, `SELECT `+columns+` FROM document d
-		  WHERE ($1::uuid IS NULL OR `+fmt.Sprintf(memberOf, "$1")+`)
+		  WHERE ($1::uuid IS NULL OR `+visible("$1")+`)
 		  ORDER BY d.id`, nilIfEmpty(accountID))
 	if err != nil {
 		return nil, fmt.Errorf("document: export: %w", err)

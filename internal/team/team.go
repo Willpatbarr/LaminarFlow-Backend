@@ -36,6 +36,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/account"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/aspect"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/textlimit"
 
@@ -149,6 +150,10 @@ type Team struct {
 	AspectTypes []string
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
+
+	// MyRole is the caller's role on the team: owner, admin or member (ADR 0009). Every
+	// team a caller can read is one it is a member of, so it is never empty on a read.
+	MyRole string
 }
 
 // CreateParams is a new team's writable state plus the one bootstrap choice.
@@ -233,13 +238,14 @@ func (s *Service) Create(ctx context.Context, accountID string, p CreateParams) 
 
 	// Gated on the caller being a member of the workspace, not on the workspace
 	// existing. A workspace someone else is in returns no row, so this answers
-	// ErrNotFound rather than creating a team the caller cannot then reach.
+	// ErrNotFound rather than creating a team the caller cannot then reach. Workspace
+	// membership is enough here and only here: creating a team is how an account with
+	// no team starts (ADR 0009).
 	var t Team
 	err = tx.QueryRow(ctx,
 		`INSERT INTO team (workspace_id, name)
-		 SELECT wm.workspace_id, $2
-		   FROM workspace_member wm
-		  WHERE wm.workspace_id = $1::uuid AND wm.account_id = $3::uuid
+		 SELECT w.id, $2 FROM workspace w
+		  WHERE w.id = $1::uuid AND `+account.InWorkspace("w.id", "$3")+`
 		 RETURNING id::text, workspace_id::text, name, created_at, updated_at`,
 		p.WorkspaceID, p.Name, accountID,
 	).Scan(&t.ID, &t.WorkspaceID, &t.Name, &t.CreatedAt, &t.UpdatedAt)
@@ -251,6 +257,12 @@ func (s *Service) Create(ctx context.Context, accountID string, p CreateParams) 
 	}
 	if err != nil {
 		return Team{}, fmt.Errorf("team: insert: %w", err)
+	}
+
+	// The creator owns the team, in the same transaction: a team nobody is a member of
+	// is a team nobody can reach, and its invite code would have nobody to read it.
+	if t.MyRole, _, err = account.AddTeamMember(ctx, tx, t.ID, accountID, account.RoleOwner); err != nil {
+		return Team{}, err
 	}
 
 	if p.Bare {
@@ -302,13 +314,12 @@ func (s *Service) Get(ctx context.Context, accountID, id string) (Team, error) {
 	var t Team
 
 	err := s.pool.QueryRow(ctx,
-		`SELECT tm.id::text, tm.workspace_id::text, tm.name, tm.created_at, tm.updated_at
+		`SELECT tm.id::text, tm.workspace_id::text, tm.name, tm.created_at, tm.updated_at,
+		        `+account.RoleIn("tm.id", "$2")+`
 		   FROM team tm
-		   JOIN workspace_member wm
-		        ON wm.workspace_id = tm.workspace_id AND wm.account_id = $2::uuid
-		  WHERE tm.id = $1::uuid`,
+		  WHERE `+account.InTeam("tm.id", "$2::uuid")+` AND tm.id = $1::uuid`,
 		id, accountID,
-	).Scan(&t.ID, &t.WorkspaceID, &t.Name, &t.CreatedAt, &t.UpdatedAt)
+	).Scan(&t.ID, &t.WorkspaceID, &t.Name, &t.CreatedAt, &t.UpdatedAt, &t.MyRole)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Team{}, ErrNotFound
 	}
@@ -351,8 +362,7 @@ func (s *Service) Rename(ctx context.Context, accountID, id, name string) (Team,
 		`UPDATE team tm
 		    SET name = $2, updated_at = now()
 		  WHERE tm.id = $1::uuid
-		    AND EXISTS (SELECT 1 FROM workspace_member wm
-		                 WHERE wm.workspace_id = tm.workspace_id AND wm.account_id = $3::uuid)`,
+		    AND `+account.InTeam("tm.id", "$3"),
 		id, name, accountID)
 	if isUniqueViolation(err) {
 		return Team{}, ErrNameTaken

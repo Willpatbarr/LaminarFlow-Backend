@@ -189,21 +189,30 @@ func TestAnEmptyHydrationListIsAnEmptyArrayOnTheWire(t *testing.T) {
 	}
 }
 
-// A teammate joins the same workspace (ADR 0004) and hydrates the same teams: scope is
-// the workspace, not the account that created the rows.
+// A second person joins the same workspace (ADR 0004) and sees no team until they join
+// one by its code (ADR 0009); then they hydrate the same team: scope is the team, not the
+// account that created the rows.
 func TestAWorkspaceMateSeesTheSameTeams(t *testing.T) {
 	mux, _ := registrationMux(t, false)
 	first, firstCookie := register(t, mux, "first@example.com")
 	_, secondCookie := register(t, mux, "second@example.com")
 
-	createTeam(t, mux, firstCookie, first.WorkspaceID, "Platform")
+	team := createTeam(t, mux, firstCookie, first.WorkspaceID, "Platform")
 
-	rec := call(t, mux, http.MethodPost, V1+"/teams/list", map[string]any{}, secondCookie)
-	var teams pageWire[teamWire]
-	decode(t, rec, &teams)
+	list := func() []teamWire {
+		rec := call(t, mux, http.MethodPost, V1+"/teams/list", map[string]any{}, secondCookie)
+		var teams pageWire[teamWire]
+		decode(t, rec, &teams)
+		return teams.Items
+	}
+	if got := list(); len(got) != 0 {
+		t.Errorf("before joining, the second member saw %+v", got)
+	}
 
-	if len(teams.Items) != 1 || teams.Items[0].Name != "Platform" {
-		t.Errorf("the second member saw %+v", teams.Items)
+	joinTeam(t, mux, firstCookie, team.ID, secondCookie)
+
+	if got := list(); len(got) != 1 || got[0].Name != "Platform" {
+		t.Errorf("after joining, the second member saw %+v", got)
 	}
 }
 

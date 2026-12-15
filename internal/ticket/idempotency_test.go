@@ -252,7 +252,8 @@ func TestAReplayByAnAccountThatLostAccessIsNotFound(t *testing.T) {
 	if _, _, err := w.svc.CreateIdempotent(ctx, colleague, w.keyed("k1")); err != nil {
 		t.Fatalf("first: %v", err)
 	}
-	if _, err := w.pool.Exec(ctx, `DELETE FROM workspace_member WHERE account_id = $1::uuid`, colleague); err != nil {
+	// ADR 0009: access is the team membership, so that is what is lost.
+	if _, err := w.pool.Exec(ctx, `DELETE FROM team_member WHERE account_id = $1::uuid`, colleague); err != nil {
 		t.Fatalf("remove: %v", err)
 	}
 

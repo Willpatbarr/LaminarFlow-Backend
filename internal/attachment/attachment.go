@@ -41,6 +41,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/account"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/filter"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/storage"
 
@@ -127,9 +128,15 @@ const from = `attachment a
 	LEFT JOIN document d ON d.id = a.document_id
 	CROSS JOIN LATERAL (SELECT COALESCE(tm.workspace_id, d.workspace_id) AS workspace_id) w`
 
-const reachable = `(t.id IS NULL OR t.archived_at IS NULL) AND (d.id IS NULL OR d.archived_at IS NULL)
-	AND EXISTS (SELECT 1 FROM workspace_member wm
-	             WHERE wm.workspace_id = w.workspace_id AND wm.account_id = $ACCOUNT::uuid)`
+// visibleOwner is the caller being allowed to see the attachment's ticket or document
+// (ADR 0009), archive state aside so an idempotent replay can use it too. The bytes are
+// served only after a read through reachable, so they follow the same rule.
+var visibleOwner = `(CASE WHEN t.id IS NOT NULL THEN ` + account.InTeam("tm.id", "$ACCOUNT") + `
+	      WHEN d.id IS NOT NULL THEN ` + account.CanSeeDocument("d", "$ACCOUNT") + `
+	      ELSE false END)`
+
+var reachable = `(t.id IS NULL OR t.archived_at IS NULL) AND (d.id IS NULL OR d.archived_at IS NULL)
+	AND ` + visibleOwner
 
 func expand(q, accountPlaceholder string) string {
 	return strings.ReplaceAll(q, "$ACCOUNT", accountPlaceholder)
@@ -359,13 +366,13 @@ func (s *Service) target(ctx context.Context, accountID string, p CreateParams) 
 		          JOIN project p ON p.id = t.project_id
 		          JOIN team tm   ON tm.id = p.team_id
 		         WHERE t.id = $1::uuid AND t.archived_at IS NULL
+		           AND `+account.InTeam("tm.id", "$3")+`
 		        UNION ALL
 		        SELECT d.workspace_id
 		          FROM document d
 		         WHERE d.id = $2::uuid AND d.archived_at IS NULL
-		   ) w
-		  WHERE EXISTS (SELECT 1 FROM workspace_member wm
-		                 WHERE wm.workspace_id = w.workspace_id AND wm.account_id = $3::uuid)`,
+		           AND `+account.CanSeeDocument("d", "$3")+`
+		   ) w`,
 		p.TicketID, p.DocumentID, accountID,
 	).Scan(&workspace)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -382,13 +389,14 @@ type querier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
-// byKey reads the caller's attachment made under a key. Not scoped by reach: the caller
-// made it.
+// byKey reads the caller's attachment made under a key. Not scoped by archive state: the
+// caller made it. Scoped by visibleOwner, so a replay never returns an attachment whose
+// owner the caller can no longer see (ADR 0009).
 func (s *Service) byKey(ctx context.Context, q querier, accountID, key string) (Attachment, error) {
 	var a Attachment
 	err := q.QueryRow(ctx,
-		`SELECT `+columns+` FROM `+from+`
-		  WHERE a.created_by = $1::uuid AND a.idempotency_key = $2`,
+		expand(`SELECT `+columns+` FROM `+from+`
+		  WHERE a.created_by = $1::uuid AND a.idempotency_key = $2 AND `+visibleOwner, "$1"),
 		accountID, key,
 	).Scan(a.dest()...)
 	if errors.Is(err, pgx.ErrNoRows) {

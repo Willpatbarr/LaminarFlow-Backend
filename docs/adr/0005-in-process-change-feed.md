@@ -1,6 +1,8 @@
 # 5. The change feed is one in-process hub — best-effort delivery, re-list on reconnect, no broker
 
-Status: Accepted — 2026-10-13 (LAM-66)
+Status: Accepted — 2026-10-13 (LAM-66). §5 and the "workspace is not refreshed" Consequence
+superseded by [ADR 0009](0009-team-membership-and-invite-codes.md): each event reaches only the
+accounts that may see it, decided at send time.
 
 ## Context
 

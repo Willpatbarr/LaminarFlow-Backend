@@ -24,6 +24,7 @@ func newHub(t *testing.T, opts Options) (*Hub, *httptest.Server) {
 	t.Helper()
 
 	hub := NewHub(opts)
+	hub.SetAudience(everyone)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := hub.Serve(w, r, r.URL.Query().Get("ws"), r.URL.Query().Get("account"), r.URL.Query().Get("credential"), nil); errors.Is(err, ErrClosed) {
 			http.Error(w, "closed", http.StatusServiceUnavailable)
@@ -34,6 +35,17 @@ func newHub(t *testing.T, opts Options) (*Hub, *httptest.Server) {
 	t.Cleanup(hub.Close)
 
 	return hub, srv
+}
+
+// everyone admits every candidate: these tests are about delivery, not access, which
+// TestTheAudienceDecidesWhoReceivesAnEvent and internal/api cover.
+func everyone(_ context.Context, _ Event, candidates []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	for _, c := range candidates {
+		out[c] = true
+	}
+
+	return out, nil
 }
 
 func dial(t *testing.T, srv *httptest.Server, workspace string) *websocket.Conn {
@@ -429,5 +441,67 @@ func TestAReadingClientSurvivesOneBulkChange(t *testing.T) {
 	}
 	if n := hub.Connections("w1"); n != 1 {
 		t.Errorf("%d connections after the burst, want the reading client still there", n)
+	}
+}
+
+// ADR 0009. Publish asks the Audience once per event, with the distinct connected accounts,
+// and delivers only to those it admits; with no Audience, or one that fails, a
+// workspace-wide event reaches nobody. PublishTo needs no Audience.
+func TestTheAudienceDecidesWhoReceivesAnEvent(t *testing.T) {
+	hub := NewHub(Options{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = hub.Serve(w, r, r.URL.Query().Get("ws"), r.URL.Query().Get("account"), "", nil)
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(hub.Close)
+
+	as := func(account string) *websocket.Conn {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/?ws=w1&account="+account, nil)
+		if err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+		t.Cleanup(func() { c.CloseNow() })
+		if f := mustRead(t, c); f["type"] != "hello" {
+			t.Fatalf("first frame %v, want hello", f)
+		}
+		return c
+	}
+	in, in2, out := as("in"), as("in"), as("out")
+	waitFor(t, "three connections", func() bool { return hub.Connections("w1") == 3 })
+
+	// No audience yet: nobody.
+	hub.Publish("w1", Event{Type: TicketUpdated, TicketID: "t0"})
+
+	var calls int
+	var asked []string
+	hub.SetAudience(func(_ context.Context, _ Event, candidates []string) (map[string]bool, error) {
+		calls++
+		asked = candidates
+		return map[string]bool{"in": true}, nil
+	})
+	hub.Publish("w1", Event{Type: TicketUpdated, TicketID: "t1"})
+
+	if calls != 1 || len(asked) != 2 {
+		t.Errorf("audience called %d times with %v, want once with the 2 distinct accounts", calls, asked)
+	}
+	for _, c := range []*websocket.Conn{in, in2} {
+		if f := mustRead(t, c); f["ticket_id"] != "t1" {
+			t.Errorf("a member's connection got %v first, want t1 (the event before the audience was set must not arrive)", f)
+		}
+	}
+
+	hub.SetAudience(func(context.Context, Event, []string) (map[string]bool, error) {
+		return nil, errors.New("database down")
+	})
+	hub.Publish("w1", Event{Type: TicketUpdated, TicketID: "t2"})
+	hub.PublishTo("w1", "out", Event{Type: TeamJoined, TeamID: "team"})
+
+	if f := mustRead(t, out); f["type"] != TeamJoined {
+		t.Errorf("the outsider's first frame is %v; it must have received nothing before its own team.joined", f)
+	}
+	if f, err := read(t, in, 200*time.Millisecond); err == nil {
+		t.Errorf("a failed audience lookup delivered %v", f)
 	}
 }

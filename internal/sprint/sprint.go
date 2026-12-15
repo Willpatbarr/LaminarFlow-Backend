@@ -30,6 +30,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/account"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/textlimit"
 
 	"github.com/jackc/pgx/v5"
@@ -105,11 +106,10 @@ func NewService(pool *pgxpool.Pool) *Service {
 	return &Service{pool: pool}
 }
 
-const callerCanReach = `EXISTS (
+var callerCanReach = `EXISTS (
 	        SELECT 1 FROM project p
 	          JOIN team tm ON tm.id = p.team_id
-	          JOIN workspace_member wm
-	               ON wm.workspace_id = tm.workspace_id AND wm.account_id = $ACCOUNT::uuid
+	          AND ` + account.InTeam("tm.id", "$ACCOUNT::uuid") + `
 	         WHERE p.id = sp.project_id)`
 
 const columns = `sp.id::text, sp.project_id::text,
@@ -148,8 +148,7 @@ func (s *Service) Create(ctx context.Context, accountID, projectID, name string,
 		     SELECT p.id, $2, $3::date, $4::date
 		       FROM project p
 		       JOIN team tm ON tm.id = p.team_id
-		       JOIN workspace_member wm
-		            ON wm.workspace_id = tm.workspace_id AND wm.account_id = $5::uuid
+		       AND `+account.InTeam("tm.id", "$5::uuid")+`
 		      WHERE p.id = $1::uuid
 		     RETURNING *)
 		 SELECT `+columns+` FROM ins sp`,
@@ -175,8 +174,7 @@ func (s *Service) List(ctx context.Context, accountID, projectID string) ([]Spri
 	err := s.pool.QueryRow(ctx,
 		`SELECT p.id::text FROM project p
 		   JOIN team tm ON tm.id = p.team_id
-		   JOIN workspace_member wm
-		        ON wm.workspace_id = tm.workspace_id AND wm.account_id = $2::uuid
+		   AND `+account.InTeam("tm.id", "$2::uuid")+`
 		  WHERE p.id = $1::uuid`, projectID, accountID).Scan(&reachable)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrProjectNotFound

@@ -66,6 +66,7 @@ func TestFindSnippetsArePlainText(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t, pool)
 	who := member(t, pool)
+	f.join(t, pool, who)
 
 	const md = "see ![pasted](/api/v1/attachments/abc) and [QA ticket one](lf://ticket/abc) about the **wombat**"
 	if _, err := pool.Exec(ctx, `UPDATE ticket SET description = $2 WHERE id = $1::uuid`, f.ticket, md); err != nil {
