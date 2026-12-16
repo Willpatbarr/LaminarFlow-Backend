@@ -66,6 +66,7 @@ func NewMux(pool *pgxpool.Pool, bundle fs.FS, hub *realtime.Hub, opts ...MuxOpti
 	commentSvc, searchSvc := comment.NewService(pool, aspectSvc), search.NewService(pool)
 	epicSvc, milestoneSvc := epic.NewService(pool), milestone.NewService(pool)
 	savedViewSvc, dashboardSvc := savedview.NewService(pool), dashboard.NewService(pool)
+	attachmentSvc := attachmentService(pool, mc)
 	// ADR 0009: every workspace-wide event reaches only the accounts that may see it.
 	if hub != nil {
 		hub.SetAudience(feedAudience(accountSvc))
@@ -73,7 +74,7 @@ func NewMux(pool *pgxpool.Pool, bundle fs.FS, hub *realtime.Hub, opts ...MuxOpti
 	NewHumaAPI(mux, authSvc, ticketSvc, aspectSvc, setting.NewService(pool),
 		teamSvc, projectSvc, accountSvc, board.NewService(pool),
 		epicSvc, sprintSvc, milestoneSvc, labelSvc, documentSvc,
-		savedViewSvc, searchSvc, commentSvc, activity.NewService(pool), attachmentService(pool, mc), hub,
+		savedViewSvc, searchSvc, commentSvc, activity.NewService(pool), attachmentSvc, hub,
 		WithExport(export.NewService(pool, documentSvc, aspectSvc)),
 		WithIdempotency(idempotency.NewStore(pool)),
 		WithDashboards(dashboardSvc))
@@ -84,6 +85,7 @@ func NewMux(pool *pgxpool.Pool, bundle fs.FS, hub *realtime.Hub, opts ...MuxOpti
 		tickets: ticketSvc, accounts: accountSvc, teams: teamSvc, projects: projectSvc, sprints: sprintSvc,
 		labels: labelSvc, documents: documentSvc, comments: commentSvc, search: searchSvc,
 		epics: epicSvc, milestones: milestoneSvc, views: savedViewSvc, dashboards: dashboardSvc,
+		attachments: attachmentSvc, uploads: newUploadGrants(),
 		feed: ticketFeed{hub: hub, projects: projectSvc},
 	}
 

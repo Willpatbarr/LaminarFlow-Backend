@@ -117,7 +117,8 @@ func errorCode(t *testing.T, text string) string {
 var (
 	readTools = []string{"get_dashboard", "get_document", "get_ticket", "list_comments", "list_document_folders", "list_epics",
 		"list_labels", "list_milestones", "list_sprints", "list_tickets", "list_views", "search"}
-	writeTools = []string{"add_comment", "create_ticket", "move_ticket", "remove_dashboard_piece", "remove_dashboard_project",
+	writeTools = []string{"add_comment", "create_document_folder", "create_review_request", "create_ticket", "move_ticket",
+		"prepare_attachment_upload", "remove_dashboard_piece", "remove_dashboard_project",
 		"save_dashboard_piece", "save_dashboard_project", "save_document", "undo_dashboard", "update_ticket"}
 )
 

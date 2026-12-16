@@ -302,6 +302,8 @@ func rawRoutes(authSvc *auth.Service, accounts *account.Service, hub *realtime.H
 		{Method: http.MethodPost, Path: MCPPath, Handler: mcpH},
 		{Method: http.MethodGet, Path: MCPPath, Handler: mcpH},
 		{Method: http.MethodDelete, Path: MCPPath, Handler: mcpH},
+		// A prepared upload: the token in the path is the credential (mcp_files.go).
+		{Method: http.MethodPut, Path: AttachmentUploadPath, Handler: attachmentUploadHandler(mcpTools)},
 	}
 }
 

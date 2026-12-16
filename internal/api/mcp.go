@@ -24,6 +24,7 @@ import (
 	"net/http"
 
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/account"
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/attachment"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/auth"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/comment"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/dashboard"
@@ -88,6 +89,11 @@ type mcpDeps struct {
 	milestones *milestone.Service
 	views      *savedview.Service
 	dashboards *dashboard.Service
+
+	// attachments keeps uploaded files; nil when the server has no storage. uploads holds the
+	// one-time upload addresses prepare_attachment_upload hands out.
+	attachments *attachment.Service
+	uploads     *uploadGrants
 
 	feed ticketFeed
 }
@@ -186,7 +192,7 @@ func mcpHandler(authSvc *auth.Service, deps *mcpDeps) http.Handler {
 			r.Body = io.NopCloser(bytes.NewReader(buf))
 		}
 
-		inner.ServeHTTP(w, r.WithContext(auth.NewContext(r.Context(), id)))
+		inner.ServeHTTP(w, r.WithContext(auth.NewContext(withMCPOrigin(r), id)))
 	})
 }
 
