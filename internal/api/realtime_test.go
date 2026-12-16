@@ -52,6 +52,11 @@ func TestEveryRawRouteRefusesAnUnauthenticatedCaller(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	for _, rt := range rawRoutes(nil, nil, nil, nil) {
+		// The one route whose credential is the token in its own path (mcp_files.go); an
+		// address nobody issued is a 404 there, which TestMCPFoldersUploadsAndReviews checks.
+		if rt.Path == AttachmentUploadPath {
+			continue
+		}
 		for name, header := range map[string]http.Header{
 			"no credential":     {},
 			"a bogus cookie":    {"Cookie": {auth.SessionCookieName + "=not-a-session"}},

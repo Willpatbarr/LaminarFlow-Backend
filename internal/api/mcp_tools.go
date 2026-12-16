@@ -151,6 +151,7 @@ type saveDocumentArgs struct {
 	Fields         map[string]string `json:"fields,omitempty" jsonschema:"for an aspect document: field id to Markdown value; fields not named are kept"`
 	ProjectID      string            `json:"project_id,omitempty" jsonschema:"create only: file the new document under this project"`
 	TeamID         string            `json:"team_id,omitempty" jsonschema:"create only: file the new document under this team"`
+	FolderID       string            `json:"folder_id,omitempty" jsonschema:"file the document in this folder of its project, from list_document_folders or create_document_folder; on an edit, none moves it to the project's top level; omit to keep"`
 	IfVersion      int               `json:"if_version,omitempty" jsonschema:"update only: refuse with document_conflict unless the document is still at this version; defaults to the version just read"`
 	IdempotencyKey string            `json:"idempotency_key,omitempty" jsonschema:"create only: makes a retry safe"`
 }
@@ -200,6 +201,7 @@ func newMCPServer(d *mcpDeps) (*mcp.Server, map[string]auth.Permission) {
 	registerMCPReads(s, perms, d)
 	registerMCPWrites(s, perms, d)
 	registerMCPDashboard(s, perms, d)
+	registerMCPFiles(s, perms, d)
 
 	return s, perms
 }
@@ -590,7 +592,8 @@ func registerMCPWrites(s *mcp.Server, perms map[string]auth.Permission, d *mcpDe
 		"Edits a document, or creates one when id is omitted, and returns it (see get_document for the shape). To edit, send id and "+
 			"only what changes: title, content (the Markdown text of a normal document) or fields (aspect field id to Markdown; others are "+
 			"kept). The write is conditional on if_version, default the version just read, so a concurrent edit is refused with "+
-			"document_conflict carrying the current copy. To create, send title and content, and optionally project_id or team_id.",
+			"document_conflict carrying the current copy. To create, send title and content, and optionally project_id or team_id. "+
+			"folder_id files it in a folder of its project (create_document_folder makes one); on an edit, folder_id none takes it back to the top level.",
 		auth.TicketWrite, true, func(ctx context.Context, me auth.Identity, in saveDocumentArgs) (any, error) {
 			if in.ID == "" {
 				body := map[string]any{}
@@ -603,7 +606,7 @@ func registerMCPWrites(s *mcp.Server, perms map[string]auth.Permission, d *mcpDe
 
 				doc, replayed, err := d.documents.WriteIdempotent(ctx, document.SaveParams{
 					IdempotencyKey: optional(in.IdempotencyKey), AccountID: me.AccountID, Title: deref(in.Title),
-					ProjectID: in.ProjectID, TeamID: in.TeamID, Body: body,
+					ProjectID: in.ProjectID, TeamID: in.TeamID, FolderID: in.FolderID, Body: body,
 				})
 				if err != nil {
 					return nil, documentError(err)
@@ -641,6 +644,12 @@ func registerMCPWrites(s *mcp.Server, perms map[string]auth.Permission, d *mcpDe
 				AspectTypeID: strOrEmpty(cur.AspectTypeID), Body: body, IfVersion: &version}
 			if in.Title != nil {
 				p.Title = *in.Title
+			}
+			if in.FolderID != "" {
+				p.MoveFolder = true
+				if in.FolderID != "none" {
+					p.FolderID = in.FolderID
+				}
 			}
 
 			doc, err := d.documents.Write(ctx, p)

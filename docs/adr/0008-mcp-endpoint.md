@@ -85,3 +85,22 @@ The dashboard tools (`get_dashboard`, `save_dashboard_project`, `save_dashboard_
 person sees (names, counts, the first tickets of a list) rather than the REST body, which holds only
 ids. They change the dashboard of the account the token belongs to. `list_milestones`, `list_epics`,
 `list_document_folders` and `list_views` came with them, because a piece has to be pointed at one.
+
+## Later: folders, uploads and review requests
+
+`create_document_folder`, `save_document`'s `folder_id`, `prepare_attachment_upload` and
+`create_review_request` let an agent do what a person does when filing and sharing a document. Two
+differ from the rest:
+
+* **An upload goes around the protocol.** A file does not belong in a tool's JSON arguments: an agent
+  would have to write it out as base64, slowly and with room for error, and `mcpMaxRequestBytes`
+  bounds the request anyway. `prepare_attachment_upload` checks the owner and hands back a one-time
+  address, `PUT /api/v1/attachment-uploads/{token}`, which takes the raw file and answers with the
+  attachment and the Markdown that shows it. The token in the path is the credential: 32 random
+  bytes, bound to the caller and the ticket or document, good once and for 10 minutes, and kept only
+  in the process's memory, so a restart forgets the addresses not yet used. It is the one raw route
+  that does not take a session or a token, and the upload itself goes through `attachment.Service`
+  as the caller, which checks the owner again.
+* **A review request can be anchored by text.** `anchor_text` finds the range in the field's stored
+  Markdown and turns it into the character offsets the REST call takes (`occurrence` picks a match
+  when the text appears more than once), since an agent counting code points by hand gets them wrong.
