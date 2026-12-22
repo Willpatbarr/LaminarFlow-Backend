@@ -98,6 +98,10 @@ type pinView struct {
 // listedTickets is how many tickets the app's list piece shows.
 const listedTickets = 3
 
+// saveBoxTries is how many times in all save_dashboard_project reads the dashboard and
+// changes it, when each time the app adds the project in between.
+const saveBoxTries = 3
+
 type saveBoxArgs struct {
 	ProjectID string `json:"project_id" jsonschema:"the project, from list_projects"`
 	Color     string `json:"color,omitempty" jsonschema:"slate, blue, teal, green, amber, clay, rust or violet; omit to keep, or on a new box for the least used"`
@@ -220,8 +224,8 @@ func registerMCPDashboard(s *mcp.Server, perms map[string]auth.Permission, d *mc
 			}
 
 			// The app can add the same project after this has read the dashboard. The box is then
-			// there to change, so read again.
-			for {
+			// there to change, so read again, up to saveBoxTries times.
+			for try := 1; ; try++ {
 				dash, err := d.dashboards.Get(ctx, me.AccountID)
 				if err != nil {
 					return nil, dashboardError(err)
@@ -246,7 +250,7 @@ func registerMCPDashboard(s *mcp.Server, perms map[string]auth.Permission, d *mc
 				}
 
 				out, err := d.change(ctx, me, p.ID, changes...)
-				if errors.Is(err, dashboard.ErrBoxExists) {
+				if errors.Is(err, dashboard.ErrBoxExists) && try < saveBoxTries {
 					continue
 				}
 
