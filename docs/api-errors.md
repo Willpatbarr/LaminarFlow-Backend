@@ -237,8 +237,13 @@ one line, without line breaks or control characters". Text with nothing visible,
 whitespace, zero-width and other invisible characters in any mix, is refused with "must not be
 blank". Both are the `422` above, at the same `location`. Nothing is stripped, and an invisible
 character next to a visible one is fine: emoji and several scripts need them. A description or
-a body keeps its line breaks. A row stored before the rule stays readable, and the rule meets
-it on its next write, as with the limits.
+a body keeps its line breaks.
+
+The rule is for new and changed values. A create always meets it. An update meets it only when
+the title or name differs from the stored one, compared exactly: a client that sends the whole
+record can send back a title from before the rule and change anything else. Unlike this rule,
+the length limits and the refusal of an empty or whitespace-only value hold for an unchanged
+value too.
 
 ### Null characters (LMRBE-66)
 

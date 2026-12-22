@@ -91,14 +91,14 @@ type projectBody struct {
 type renameTeamInput struct {
 	ID   string `path:"id" format:"uuid"`
 	Body struct {
-		Name string `json:"name" required:"true" minLength:"1" maxLength:"100" doc:"1 to 100 characters (not bytes), on one line: no line breaks or control characters, and not only whitespace or invisible characters. Unique within the workspace."`
+		Name string `json:"name" required:"true" minLength:"1" maxLength:"100" doc:"1 to 100 characters (not bytes), on one line: no line breaks or control characters, and not only whitespace or invisible characters. A stored name from before the one-line rule may be sent back unchanged. Unique within the workspace."`
 	}
 }
 
 type renameProjectInput struct {
 	ID   string `path:"id" format:"uuid"`
 	Body struct {
-		Name string  `json:"name" required:"true" minLength:"1" maxLength:"100" doc:"1 to 100 characters (not bytes), on one line: no line breaks or control characters, and not only whitespace or invisible characters."`
+		Name string  `json:"name" required:"true" minLength:"1" maxLength:"100" doc:"1 to 100 characters (not bytes), on one line: no line breaks or control characters, and not only whitespace or invisible characters. A stored name from before the one-line rule may be sent back unchanged."`
 		Key  *string `json:"key,omitempty" pattern:"^[A-Z]{3,5}$" doc:"A new key: 3 to 5 capital letters, unique within the workspace. Optional; omitted leaves the key as it is. Changing it changes the id of every ticket in the project - MMA-12 becomes MOB-12 - and the numbers stay."`
 	}
 }

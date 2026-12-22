@@ -4202,7 +4202,7 @@
             "type": "string"
           },
           "name": {
-            "description": "1 to 100 characters (not bytes), on one line: no line breaks or control characters, and not only whitespace or invisible characters.",
+            "description": "1 to 100 characters (not bytes), on one line: no line breaks or control characters, and not only whitespace or invisible characters. A stored name from before the one-line rule may be sent back unchanged.",
             "maxLength": 100,
             "minLength": 1,
             "type": "string"
@@ -4226,7 +4226,7 @@
             "type": "string"
           },
           "name": {
-            "description": "1 to 100 characters (not bytes), on one line: no line breaks or control characters, and not only whitespace or invisible characters. Unique within the workspace.",
+            "description": "1 to 100 characters (not bytes), on one line: no line breaks or control characters, and not only whitespace or invisible characters. A stored name from before the one-line rule may be sent back unchanged. Unique within the workspace.",
             "maxLength": 100,
             "minLength": 1,
             "type": "string"
@@ -5523,7 +5523,7 @@
             ]
           },
           "title": {
-            "description": "Up to 200 characters (not bytes), on one line: no line breaks or control characters, and not only whitespace or invisible characters. Empty for an untitled document.",
+            "description": "Up to 200 characters (not bytes), on one line: no line breaks or control characters, and not only whitespace or invisible characters. A stored title from before the one-line rule may be sent back unchanged. Empty for an untitled document.",
             "maxLength": 200,
             "type": "string"
           },
@@ -5845,7 +5845,7 @@
             ]
           },
           "title": {
-            "description": "1 to 200 characters (not bytes), on one line: no line breaks or control characters, and not only whitespace or invisible characters.",
+            "description": "1 to 200 characters (not bytes), on one line: no line breaks or control characters, and not only whitespace or invisible characters. A stored title from before the one-line rule may be sent back unchanged.",
             "maxLength": 200,
             "minLength": 1,
             "type": "string"

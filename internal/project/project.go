@@ -361,7 +361,7 @@ type UpdateParams struct {
 // Changing the key changes the id of every ticket in the project, because a ticket
 // stores its number and reads the letters from here. The numbers do not move.
 func (s *Service) Update(ctx context.Context, accountID, id string, p UpdateParams) (Project, error) {
-	if err := textlimit.Line("name", p.Name, MaxNameLength); err != nil {
+	if err := textlimit.Required("name", p.Name, MaxNameLength); err != nil {
 		return Project{}, err
 	}
 
@@ -371,23 +371,28 @@ func (s *Service) Update(ctx context.Context, accountID, id string, p UpdatePara
 	}
 	defer tx.Rollback(ctx)
 
-	if p.Key != nil {
-		var workspaceID string
-		err := tx.QueryRow(ctx,
-			`SELECT tm.workspace_id::text
-			   FROM project p
-			   JOIN team tm ON tm.id = p.team_id
-			   AND `+account.InTeam("tm.id", "$2::uuid")+`
-			  WHERE p.id = $1::uuid`,
-			id, accountID,
-		).Scan(&workspaceID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return Project{}, ErrNotFound
-		}
-		if err != nil {
-			return Project{}, fmt.Errorf("project: workspace of project: %w", err)
-		}
+	// Locked, so the name compared is the name the UPDATE below replaces.
+	var workspaceID, stored string
+	err = tx.QueryRow(ctx,
+		`SELECT tm.workspace_id::text, p.name
+		   FROM project p
+		   JOIN team tm ON tm.id = p.team_id
+		   AND `+account.InTeam("tm.id", "$2::uuid")+`
+		  WHERE p.id = $1::uuid
+		    FOR UPDATE OF p`,
+		id, accountID,
+	).Scan(&workspaceID, &stored)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Project{}, ErrNotFound
+	}
+	if err != nil {
+		return Project{}, fmt.Errorf("project: read before: %w", err)
+	}
+	if err := textlimit.ChangedLine("name", p.Name, stored, MaxNameLength); err != nil {
+		return Project{}, err
+	}
 
+	if p.Key != nil {
 		// An empty key is not "choose one for me" here, as it is on Create: a project
 		// that has a key keeps it unless it is given another.
 		if *p.Key == "" {

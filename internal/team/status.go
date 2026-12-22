@@ -114,9 +114,11 @@ func validCategory(c string) bool {
 	return c == "not_started" || c == "in_progress" || c == "done"
 }
 
+// checkStatusFields holds for every write. That a name is one visible line is asked apart:
+// CreateStatus always, UpdateStatus only of a name that changes (LBE-75).
 func checkStatusFields(name, color, category *string) error {
 	if name != nil {
-		if err := textlimit.Line("name", *name, MaxStatusNameLength); err != nil {
+		if err := textlimit.Required("name", *name, MaxStatusNameLength); err != nil {
 			return err
 		}
 	}
@@ -172,6 +174,9 @@ func scanStatus(row pgx.Row) (Status, error) {
 // the board and named after the status. The columns written are returned, for
 // board.column.updated. Existing column names are never touched.
 func (s *Service) CreateStatus(ctx context.Context, accountID, teamID string, p StatusParams) (Status, string, []ColumnRef, error) {
+	if err := textlimit.Line("name", p.Name, MaxStatusNameLength); err != nil {
+		return Status{}, "", nil, err
+	}
 	if err := checkStatusFields(&p.Name, &p.Color, &p.Category); err != nil {
 		return Status{}, "", nil, err
 	}
@@ -287,6 +292,22 @@ func (s *Service) UpdateStatus(ctx context.Context, accountID, teamID, statusID 
 	ws, err := reach(ctx, tx, accountID, teamID)
 	if err != nil {
 		return Status{}, "", err
+	}
+
+	if p.Name != nil {
+		// Locked, so the name compared is the name the UPDATE below replaces.
+		cur, err := scanStatus(tx.QueryRow(ctx,
+			`SELECT `+statusColumns+` FROM status
+			  WHERE id = $1::uuid AND team_id = $2::uuid FOR UPDATE`, statusID, teamID))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Status{}, "", ErrStatusNotFound
+		}
+		if err != nil {
+			return Status{}, "", fmt.Errorf("team: lock status: %w", err)
+		}
+		if err := textlimit.ChangedLine("name", *p.Name, cur.Name, MaxStatusNameLength); err != nil {
+			return Status{}, "", err
+		}
 	}
 
 	st, err := scanStatus(tx.QueryRow(ctx,

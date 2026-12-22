@@ -284,7 +284,7 @@ type updateTicketInput struct {
 	ID string `path:"id" format:"uuid"`
 	Preconditioned
 	Body struct {
-		Title       string  `json:"title" required:"true" minLength:"1" maxLength:"200" doc:"1 to 200 characters (not bytes), on one line: no line breaks or control characters, and not only whitespace or invisible characters."`
+		Title       string  `json:"title" required:"true" minLength:"1" maxLength:"200" doc:"1 to 200 characters (not bytes), on one line: no line breaks or control characters, and not only whitespace or invisible characters. A stored title from before the one-line rule may be sent back unchanged."`
 		Description string  `json:"description" maxLength:"50000" doc:"Up to 50,000 characters (not bytes)."`
 		StatusID    *string `json:"status_id" format:"uuid" doc:"Must be a status of the ticket's project's team, or status_not_found. Null clears it."`
 		AssigneeID  *string `json:"assignee_id" format:"uuid" doc:"Must be a member of the ticket's workspace, or assignee_not_found. Null clears it."`

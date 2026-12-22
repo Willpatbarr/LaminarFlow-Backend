@@ -34,7 +34,9 @@ func TestNoTeamSQLOutsideThisPackage(t *testing.T) {
 		// What survives is the part that matters. Every exemption is a _test.go,
 		// so a production writer in any of them is still caught - which is the
 		// half to probe when this list changes.
-		Fixtures: []string{"account", "aspect", "document", "migrate", "search", "setting", "ticket"},
+		//
+		// internal/api's tests store a team or status name from before LBE-75, which no service writes any more.
+		Fixtures: []string{"account", "api", "aspect", "document", "migrate", "search", "setting", "ticket"},
 	})
 }
 

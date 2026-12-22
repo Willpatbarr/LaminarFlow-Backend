@@ -48,5 +48,11 @@ func TestALineIsOneVisibleLine(t *testing.T) {
 		if err := OptionalLine("title", c.s, 20); !errors.Is(err, want) {
 			t.Errorf("OptionalLine, %s: err = %v, want %v", name, err, want)
 		}
+		if err := ChangedLine("title", c.s, "stored", 20); !errors.Is(err, want) {
+			t.Errorf("ChangedLine, %s: err = %v, want %v", name, err, want)
+		}
+		if err := ChangedLine("title", c.s, c.s, 20); err != nil {
+			t.Errorf("ChangedLine, %s, unchanged: err = %v, want nil", name, err)
+		}
 	}
 }

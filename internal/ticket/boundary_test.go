@@ -31,7 +31,9 @@ func TestNoTicketSQLOutsideThisPackage(t *testing.T) {
 		// setup, and routing them through Create would make every such test build a
 		// membership graph to satisfy a predicate it is not testing. Production
 		// code in these packages is still guarded.
-		Fixtures: []string{"account", "document", "migrate", "search"},
+		//
+		// internal/api's tests store a ticket title from before LBE-75, which no service writes any more.
+		Fixtures: []string{"account", "api", "document", "migrate", "search"},
 	})
 }
 

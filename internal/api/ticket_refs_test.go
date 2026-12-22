@@ -54,8 +54,7 @@ func (f feed) put(t *testing.T, cookie, id string, body map[string]any) *httptes
 }
 
 // live is the tickets the cookie's owner can list, i.e. every live one in the workspace.
-// Through the API because sqlguard keeps this package out of the ticket table, and
-// because "what a client would see" is the honest question anyway.
+// Through the API because "what a client would see" is the honest question.
 func (f feed) live(t *testing.T, cookie string) []ticketWire {
 	t.Helper()
 

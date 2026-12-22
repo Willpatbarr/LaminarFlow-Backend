@@ -10,8 +10,10 @@
 ║      Optional        func
 ║      Line            func
 ║      OptionalLine    func
+║      ChangedLine     func
 ╠═ reached from ════════════════════════════════════════════════════════════════════════
 ║      ticket · team · project  →  Create and Update, before any SQL
+║      ChangedLine              →  Update only, once the stored value is read
 ║      internal/api             →  FieldError becomes a 422 at body.<field>
 ╚═══════════════════════════════════════════════════════════════════════════════════════
 */
@@ -59,7 +61,8 @@ var (
 ┃      Max       int        characters allowed
 ┃      Reason    error      ErrBlank · ErrTooLong · ErrControl
 ┣━ created by ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-┃      Required · Optional · Line · OptionalLine      one per refused string
+┃      Required · Optional · Line · OptionalLine ·
+┃      ChangedLine                    one per refused string
 */
 
 // FieldError carries the field name so the API can place the failure at body.<field>
@@ -176,6 +179,33 @@ func OptionalLine(field, s string, limit int) error {
 	}
 
 	return Line(field, s, limit)
+}
+
+/*
+┌─ textlimit ─────────────────────────────────────
+│  checks a title or a name an update sends
+├─ in ────────────────────────────────────────────
+│      field     string     the JSON name
+│      s         string     as sent
+│      stored    string     as it is in the row
+│      limit     int        characters
+├─ out ───────────────────────────────────────────
+│      error               nil · *FieldError
+├─ example ───────────────────────────────────────
+│      "title", "a\tb", "a\tb", 200  →  nil
+│      "title", "a\tb", "ab", 200    →  ErrControl
+*/
+
+// ChangedLine is OptionalLine for a value that differs from the stored one. Clients send the
+// whole record on every update, so a title from before LBE-75 comes back with every edit of
+// anything else and must not block it. It is the second of two checks: the caller has already
+// applied Required or Optional, which hold for an unchanged value too.
+func ChangedLine(field, s, stored string, limit int) error {
+	if s == stored {
+		return nil
+	}
+
+	return OptionalLine(field, s, limit)
 }
 
 // visible is false for a character that shows nothing by itself: whitespace, a control or

@@ -216,7 +216,7 @@ func (s *Service) Get(ctx context.Context, accountID, id string) (Label, error) 
 // Update applies a patch; a nil member keeps its value.
 func (s *Service) Update(ctx context.Context, accountID, id string, p Patch) (Label, error) {
 	if p.Name != nil {
-		if err := textlimit.Line("name", *p.Name, MaxNameLength); err != nil {
+		if err := textlimit.Required("name", *p.Name, MaxNameLength); err != nil {
 			return Label{}, err
 		}
 	}
@@ -231,8 +231,32 @@ func (s *Service) Update(ctx context.Context, accountID, id string, p Patch) (La
 		p.Color = &color // p is a copy; the caller's string is left alone
 	}
 
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Label{}, fmt.Errorf("label: begin: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	if p.Name != nil {
+		// Locked, so the name compared is the name the UPDATE below replaces.
+		var stored string
+		err := tx.QueryRow(ctx,
+			expand(`SELECT l.name FROM label l WHERE l.id = $1::uuid AND `+callerCanReach+` FOR UPDATE OF l`, "$2"),
+			id, accountID,
+		).Scan(&stored)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Label{}, ErrNotFound
+		}
+		if err != nil {
+			return Label{}, fmt.Errorf("label: read before: %w", err)
+		}
+		if err := textlimit.ChangedLine("name", *p.Name, stored, MaxNameLength); err != nil {
+			return Label{}, err
+		}
+	}
+
 	var l Label
-	err := s.pool.QueryRow(ctx,
+	err = tx.QueryRow(ctx,
 		expand(`WITH upd AS (
 		     UPDATE label l
 		        SET name = coalesce($2::text, l.name),
@@ -251,6 +275,10 @@ func (s *Service) Update(ctx context.Context, accountID, id string, p Patch) (La
 	}
 	if err != nil {
 		return Label{}, fmt.Errorf("label: update: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return Label{}, fmt.Errorf("label: commit: %w", err)
 	}
 
 	return l, nil

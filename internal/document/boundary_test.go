@@ -34,6 +34,8 @@ func TestNoSQLOutsideThisPackage(t *testing.T) {
 		// field, and reading the document back - from outside, because this guard
 		// is what stops internal/aspect doing any of it. Its production code is
 		// guarded exactly as before, which is what the test is asserting.
-		Fixtures: []string{"aspect"},
+		// internal/api's tests store a document title or folder name from before
+		// LBE-75, which no service writes any more.
+		Fixtures: []string{"api", "aspect"},
 	})
 }

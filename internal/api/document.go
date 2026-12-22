@@ -251,7 +251,7 @@ type updateDocumentInput struct {
 	ID string `path:"id" format:"uuid"`
 	DocumentPreconditioned
 	Body struct {
-		Title        string            `json:"title" maxLength:"200" doc:"Up to 200 characters (not bytes), on one line: no line breaks or control characters, and not only whitespace or invisible characters. Empty for an untitled document."`
+		Title        string            `json:"title" maxLength:"200" doc:"Up to 200 characters (not bytes), on one line: no line breaks or control characters, and not only whitespace or invisible characters. A stored title from before the one-line rule may be sent back unchanged. Empty for an untitled document."`
 		Type         string            `json:"type,omitempty" enum:"normal,aspect" default:"normal"`
 		ProjectID    moveProject       `json:"project_id,omitzero"`
 		FolderID     moveFolder        `json:"folder_id,omitzero"`

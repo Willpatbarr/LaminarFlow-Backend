@@ -435,7 +435,7 @@ func (s *Service) Get(ctx context.Context, accountID, id string) (Ticket, error)
 */
 
 func (s *Service) Update(ctx context.Context, accountID string, p UpdateParams) (Ticket, error) {
-	if err := textlimit.Line("title", p.Title, MaxTitleLength); err != nil {
+	if err := textlimit.Required("title", p.Title, MaxTitleLength); err != nil {
 		return Ticket{}, err
 	}
 	if err := textlimit.Optional("description", p.Description, MaxDescriptionLength); err != nil {
@@ -491,6 +491,12 @@ func (s *Service) Update(ctx context.Context, accountID string, p UpdateParams) 
 	}
 	if err != nil {
 		return Ticket{}, fmt.Errorf("ticket: update: %w", err)
+	}
+
+	// After the UPDATE, not before it: lockSnapshot is not scoped to the caller, and only a
+	// row the UPDATE matched may say whether its title is the one sent. A refusal rolls back.
+	if err := textlimit.ChangedLine("title", p.Title, before.title, MaxTitleLength); err != nil {
+		return Ticket{}, err
 	}
 
 	if p.LabelIDs != nil {

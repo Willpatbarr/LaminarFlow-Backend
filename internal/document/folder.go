@@ -257,7 +257,7 @@ func lockFolder(ctx context.Context, tx pgx.Tx, accountID, id string) (Folder, e
 // folder itself or one of its sub-folders is ErrFolderCycle.
 func (s *Service) UpdateFolder(ctx context.Context, accountID, id string, p FolderPatch) (Folder, error) {
 	if p.Name != nil {
-		if err := textlimit.Line("name", *p.Name, MaxFolderNameLength); err != nil {
+		if err := textlimit.Required("name", *p.Name, MaxFolderNameLength); err != nil {
 			return Folder{}, err
 		}
 	}
@@ -271,6 +271,11 @@ func (s *Service) UpdateFolder(ctx context.Context, accountID, id string, p Fold
 	cur, err := lockFolder(ctx, tx, accountID, id)
 	if err != nil {
 		return Folder{}, err
+	}
+	if p.Name != nil {
+		if err := textlimit.ChangedLine("name", *p.Name, cur.Name, MaxFolderNameLength); err != nil {
+			return Folder{}, err
+		}
 	}
 
 	if p.MoveParent && p.ParentID != "" {

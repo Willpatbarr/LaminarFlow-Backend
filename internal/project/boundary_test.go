@@ -15,9 +15,10 @@ import (
 // knowledge seedBoard is the last place to have.
 func TestNoProjectSQLOutsideThisPackage(t *testing.T) {
 	sqlguard.Assert(t, sqlguard.Rule{
-		Owner:    "project",
-		Tables:   []string{"project"},
-		Readers:  []string{sqlguard.AnyReader},
-		Fixtures: []string{"account", "document", "migrate", "search", "setting", "ticket"},
+		Owner:   "project",
+		Tables:  []string{"project"},
+		Readers: []string{sqlguard.AnyReader},
+		// internal/api's tests store a project name from before LBE-75, which no service writes any more.
+		Fixtures: []string{"account", "api", "document", "migrate", "search", "setting", "ticket"},
 	})
 }

@@ -358,7 +358,12 @@ func (s *Service) WriteIdempotent(ctx context.Context, p SaveParams) (Document, 
 		return Document{}, false, errors.New("document: an IdempotencyKey needs an AccountID")
 	}
 
-	if err := textlimit.OptionalLine("title", p.Title, MaxTitleLength); err != nil {
+	// An update's title is one line only if it changes, which update knows once it has the row.
+	checkTitle := textlimit.Optional
+	if p.ID == "" {
+		checkTitle = textlimit.OptionalLine
+	}
+	if err := checkTitle("title", p.Title, MaxTitleLength); err != nil {
 		return Document{}, false, err
 	}
 	if err := p.checkShape(); err != nil {
@@ -705,6 +710,9 @@ func (s *Service) update(ctx context.Context, tx pgx.Tx, p SaveParams, body map[
 		return Document{}, nil, nil, err
 	}
 	if err := cur.refuse(p.IfVersion, false); err != nil {
+		return Document{}, nil, nil, err
+	}
+	if err := textlimit.ChangedLine("title", p.Title, cur.Title, MaxTitleLength); err != nil {
 		return Document{}, nil, nil, err
 	}
 

@@ -352,13 +352,37 @@ func (s *Service) Get(ctx context.Context, accountID, id string) (Team, error) {
 // Rename is LAM-149. A team has no version column, so like a milestone it is last write
 // wins, and there is nothing to If-Match against. The name is the same rule as Create's,
 // and UNIQUE (workspace_id, name) is surfaced as ErrNameTaken the same way. Renaming a
-// team to the name it already has is a no-op that succeeds.
+// team to the name it already has is a no-op that succeeds, even for a name Create would
+// now refuse as not one visible line (LBE-75).
 func (s *Service) Rename(ctx context.Context, accountID, id, name string) (Team, error) {
-	if err := textlimit.Line("name", name, MaxNameLength); err != nil {
+	if err := textlimit.Required("name", name, MaxNameLength); err != nil {
 		return Team{}, err
 	}
 
-	tag, err := s.pool.Exec(ctx,
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Team{}, fmt.Errorf("team: begin: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	// Locked, so the name compared is the name the UPDATE below replaces.
+	var stored string
+	err = tx.QueryRow(ctx,
+		`SELECT tm.name FROM team tm
+		  WHERE tm.id = $1::uuid AND `+account.InTeam("tm.id", "$2")+`
+		    FOR UPDATE OF tm`,
+		id, accountID).Scan(&stored)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Team{}, ErrNotFound
+	}
+	if err != nil {
+		return Team{}, fmt.Errorf("team: read before: %w", err)
+	}
+	if err := textlimit.ChangedLine("name", name, stored, MaxNameLength); err != nil {
+		return Team{}, err
+	}
+
+	tag, err := tx.Exec(ctx,
 		`UPDATE team tm
 		    SET name = $2, updated_at = now()
 		  WHERE tm.id = $1::uuid
@@ -372,6 +396,10 @@ func (s *Service) Rename(ctx context.Context, accountID, id, name string) (Team,
 	}
 	if tag.RowsAffected() == 0 {
 		return Team{}, ErrNotFound
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return Team{}, fmt.Errorf("team: commit: %w", err)
 	}
 
 	return s.Get(ctx, accountID, id)
