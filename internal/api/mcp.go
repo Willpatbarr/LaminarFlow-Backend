@@ -213,8 +213,8 @@ func mcpHandler(authSvc *auth.Service, deps *mcpDeps) http.Handler {
 
 // The wrapper is the whole of what a tool shares: it refuses a caller that lacks the scope,
 // runs the tool, and turns its result into one JSON text block and its error into a tool
-// error. The In type is the tool's arguments; the SDK infers the input schema from it and
-// rejects arguments that do not fit before run is called.
+// error. The In type is the tool's arguments: the input schema is inferred from it, and arguments
+// that do not fit are refused before run is called (decodeArguments).
 func addMCPTool[In any](s *mcp.Server, perms map[string]auth.Permission, name, desc string,
 	perm auth.Permission, write bool, run func(ctx context.Context, me auth.Identity, in In) (any, error),
 ) {
@@ -226,39 +226,44 @@ func addMCPTool[In any](s *mcp.Server, perms map[string]auth.Permission, name, d
 		ann.DestructiveHint = &no
 	}
 
-	mcp.AddTool(s, &mcp.Tool{Name: name, Description: desc, Annotations: ann},
-		func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, any, error) {
+	schema, resolved := toolSchema[In](name)
+
+	s.AddTool(&mcp.Tool{Name: name, Description: desc, Annotations: ann, InputSchema: schema},
+		func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			me, ok := auth.FromContext(ctx)
 			if !ok {
 				return toolFailure(NewError(http.StatusUnauthorized, defaultCode(http.StatusUnauthorized),
-					"this tool requires a credential")), nil, nil
+					"this tool requires a credential")), nil
 			}
 
 			if !auth.Allows(me, perm) {
 				return toolFailure(NewError(http.StatusForbidden, CodeInsufficientScope,
-					"the "+name+" tool needs the "+perm.String()+" scope, which this token does not hold")), nil, nil
+					"the "+name+" tool needs the "+perm.String()+" scope, which this token does not hold")), nil
 			}
 
 			// Postgres refuses U+0000 in text; refuse it here with a 422 (LMRBE-66).
-			if req != nil && req.Params != nil {
-				if e := nullArgumentsError(req.Params.Arguments); e != nil {
-					return toolFailure(e), nil, nil
-				}
+			if e := nullArgumentsError(req.Params.Arguments); e != nil {
+				return toolFailure(e), nil
+			}
+
+			var in In
+			if e := decodeArguments(req.Params.Arguments, resolved, &in); e != nil {
+				return toolFailure(e), nil
 			}
 
 			out, err := run(ctx, me, in)
 			if err != nil {
-				return toolFailure(err), nil, nil
+				return toolFailure(err), nil
 			}
 
 			b, err := json.Marshal(out)
 			if err != nil {
 				log.Printf("mcp: %s: marshal result: %v", name, err)
 
-				return toolFailure(err), nil, nil
+				return toolFailure(err), nil
 			}
 
-			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(b)}}}, nil, nil
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(b)}}}, nil
 		})
 }
 

@@ -191,7 +191,7 @@ type projectIDArgs struct {
 
 func newMCPServer(d *mcpDeps) (*mcp.Server, map[string]auth.Permission) {
 	s := mcp.NewServer(&mcp.Implementation{Name: "laminarflow", Version: SpecVersion},
-		&mcp.ServerOptions{Instructions: mcpInstructions, SchemaCache: mcp.NewSchemaCache()})
+		&mcp.ServerOptions{Instructions: mcpInstructions})
 	perms := map[string]auth.Permission{}
 
 	if d == nil {

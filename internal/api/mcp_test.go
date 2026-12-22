@@ -649,3 +649,124 @@ func TestMCPRefusesAnIDThatIsNotAUUID(t *testing.T) {
 		t.Errorf("assignee_id none left %v", *after.AssigneeID)
 	}
 }
+
+// LBE-60. Arguments that do not fit a tool's input schema - one missing, one of the wrong
+// type, one the tool does not have - are a JSON tool error like any other, for every tool.
+func TestMCPArgumentsThatDoNotFitTheSchemaAreALocated422(t *testing.T) {
+	f := newFeed(t)
+	cs := f.agent(t, "ticket:read", "ticket:write", "team:read", "team:write", "project:read", "project:write")
+
+	refused := func(tool string, args any, want ...string) {
+		t.Helper()
+
+		res, err := cs.CallTool(testCtx(t), &mcp.CallToolParams{Name: tool, Arguments: args})
+		if err != nil {
+			t.Fatalf("%s %v: protocol error: %v", tool, args, err)
+		}
+		if len(res.Content) != 1 {
+			t.Fatalf("%s %v: %d content blocks, want 1", tool, args, len(res.Content))
+		}
+		text := res.Content[0].(*mcp.TextContent).Text
+
+		var e struct {
+			Code   string `json:"code"`
+			Detail string `json:"detail"`
+			Status int    `json:"status"`
+			Errors []struct {
+				Location string `json:"location"`
+				Message  string `json:"message"`
+			} `json:"errors"`
+		}
+		if err := json.Unmarshal([]byte(text), &e); err != nil {
+			t.Errorf("%s %v: %q is not JSON: %v", tool, args, text, err)
+			return
+		}
+
+		got := make([]string, len(e.Errors))
+		for i, d := range e.Errors {
+			got[i] = d.Location + ": " + d.Message
+		}
+		if !res.IsError || e.Code != "unprocessable_entity" || e.Status != http.StatusUnprocessableEntity || e.Detail == "" ||
+			strings.Join(got, "\n") != strings.Join(want, "\n") {
+			t.Errorf("%s %v: isError %v, %s - want unprocessable_entity with %q", tool, args, res.IsError, text, want)
+		}
+	}
+
+	list, err := cs.ListTools(testCtx(t), nil)
+	if err != nil {
+		t.Fatalf("tools/list: %v", err)
+	}
+	if len(list.Tools) < len(readTools)+len(writeTools) {
+		t.Fatalf("only %d tools listed", len(list.Tools))
+	}
+	for _, tool := range list.Tools {
+		var schema struct {
+			Properties map[string]struct {
+				Type any `json:"type"`
+			} `json:"properties"`
+			Required []string `json:"required"`
+		}
+		raw, _ := json.Marshal(tool.InputSchema)
+		if err := json.Unmarshal(raw, &schema); err != nil {
+			t.Fatalf("%s schema: %v", tool.Name, err)
+		}
+
+		missing := func(except string) []string {
+			var out []string
+			for _, name := range schema.Required {
+				if name != except {
+					out = append(out, "arguments."+name+": required")
+				}
+			}
+
+			return out
+		}
+		sorted := func(s []string) []string {
+			sort.Strings(s)
+			return s
+		}
+
+		if len(schema.Required) > 0 {
+			refused(tool.Name, map[string]any{}, sorted(missing(""))...)
+		}
+		refused(tool.Name, map[string]any{"nonsense": "x"},
+			sorted(append(missing(""), "arguments.nonsense: unexpected argument"))...)
+		for name, p := range schema.Properties {
+			if p.Type == "string" {
+				refused(tool.Name, map[string]any{name: 12345},
+					sorted(append(missing(name), "arguments."+name+": expected string"))...)
+			}
+		}
+	}
+
+	// The ticket's three, and values inside a list or a map.
+	refused("add_comment", map[string]any{}, "arguments.body: required")
+	refused("get_ticket", map[string]any{"id": 12345}, "arguments.id: expected string")
+	refused("create_ticket", map[string]any{"project_id": f.project.ID, "title": "x", "priority": "high"},
+		"arguments.priority: unexpected argument")
+	refused("create_ticket", map[string]any{"project_id": f.project.ID, "title": "x", "label_ids": []any{"a", 2}},
+		"arguments.label_ids[1]: expected string")
+	refused("create_ticket", map[string]any{"project_id": f.project.ID, "title": "x", "label_ids": "a"},
+		"arguments.label_ids: expected array")
+	refused("save_document", map[string]any{"fields": map[string]any{"summary": true}},
+		"arguments.fields.summary: expected string")
+	refused("list_teams", map[string]any{"limit": 1.5}, "arguments.limit: expected integer")
+	// An integer to the schema, but not one the server can hold.
+	refused("list_teams", map[string]any{"limit": 1e30}, "arguments.limit: out of range")
+	refused("get_ticket", []any{"x"}, "arguments: expected object")
+
+	// What fitted before still does: no arguments at all, null for an optional list, 2.0 as an integer.
+	var teams struct {
+		Items []teamBody `json:"items"`
+	}
+	mcpOK(t, cs, "list_teams", nil, &teams)
+	mcpOK(t, cs, "list_teams", map[string]any{"limit": json.RawMessage("2.0")}, &teams)
+	var tk ticketBody
+	mcpOK(t, cs, "create_ticket", map[string]any{"project_id": f.project.ID, "title": "x", "label_ids": nil}, &tk)
+
+	// The scope comes first: a tool the token may not call says so whatever the arguments.
+	text, isErr := mcpCall(t, f.agent(t, "ticket:read"), "add_comment", map[string]any{})
+	if !isErr || errorCode(t, text) != CodeInsufficientScope {
+		t.Errorf("add_comment without its scope: %s (isError %v), want %s", text, isErr, CodeInsufficientScope)
+	}
+}
