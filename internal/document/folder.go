@@ -140,7 +140,7 @@ func checkFolder(ctx context.Context, tx pgx.Tx, projectID, folderID, field stri
 // not empty. A project the caller cannot reach is ErrScopeNotFound at project_id; a parent
 // that is not a folder of the project is ErrFolderNotFound at parent_id.
 func (s *Service) CreateFolder(ctx context.Context, accountID, projectID, parentID, name string) (Folder, error) {
-	if err := textlimit.Required("name", name, MaxFolderNameLength); err != nil {
+	if err := textlimit.Line("name", name, MaxFolderNameLength); err != nil {
 		return Folder{}, err
 	}
 
@@ -257,7 +257,7 @@ func lockFolder(ctx context.Context, tx pgx.Tx, accountID, id string) (Folder, e
 // folder itself or one of its sub-folders is ErrFolderCycle.
 func (s *Service) UpdateFolder(ctx context.Context, accountID, id string, p FolderPatch) (Folder, error) {
 	if p.Name != nil {
-		if err := textlimit.Required("name", *p.Name, MaxFolderNameLength); err != nil {
+		if err := textlimit.Line("name", *p.Name, MaxFolderNameLength); err != nil {
 			return Folder{}, err
 		}
 	}

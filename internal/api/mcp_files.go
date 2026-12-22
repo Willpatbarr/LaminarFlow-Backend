@@ -133,7 +133,7 @@ func (u *uploadGrants) take(tok string) (uploadGrant, bool) {
 type createFolderArgs struct {
 	ProjectID string `json:"project_id" jsonschema:"the project whose documents the folder is for, from list_projects"`
 	ParentID  string `json:"parent_id,omitempty" jsonschema:"make it inside this folder of the same project, from list_document_folders; omit for the project's top level"`
-	Name      string `json:"name" jsonschema:"1 to 100 characters; need not be unique"`
+	Name      string `json:"name" jsonschema:"1 to 100 characters, on one line; need not be unique"`
 }
 
 type prepareUploadArgs struct {

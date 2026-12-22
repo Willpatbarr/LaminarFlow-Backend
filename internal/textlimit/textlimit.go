@@ -4,9 +4,12 @@
 ╠═ declares ════════════════════════════════════════════════════════════════════════════
 ║      ErrBlank        error
 ║      ErrTooLong      error
+║      ErrControl      error
 ║      FieldError      struct
 ║      Required        func
 ║      Optional        func
+║      Line            func
+║      OptionalLine    func
 ╠═ reached from ════════════════════════════════════════════════════════════════════════
 ║      ticket · team · project  →  Create and Update, before any SQL
 ║      internal/api             →  FieldError becomes a 422 at body.<field>
@@ -31,15 +34,19 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
 var (
-	// ErrBlank: nothing but whitespace, or nothing at all.
+	// ErrBlank: nothing but whitespace, or nothing at all. In a Line, nothing visible.
 	ErrBlank = errors.New("must not be blank")
 
 	// ErrTooLong: more characters than the field allows.
 	ErrTooLong = errors.New("is too long")
+
+	// ErrControl: a line break or a control character in a Line.
+	ErrControl = errors.New("must be one line, without line breaks or control characters")
 )
 
 /*
@@ -50,9 +57,9 @@ var (
 ┣━ attributes ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ┃      Field     string     the JSON name: title, description, name
 ┃      Max       int        characters allowed
-┃      Reason    error      ErrBlank · ErrTooLong
+┃      Reason    error      ErrBlank · ErrTooLong · ErrControl
 ┣━ created by ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-┃      Required · Optional           one per refused string
+┃      Required · Optional · Line · OptionalLine      one per refused string
 */
 
 // FieldError carries the field name so the API can place the failure at body.<field>
@@ -119,4 +126,69 @@ func Optional(field, s string, limit int) error {
 	}
 
 	return nil
+}
+
+/*
+┌─ textlimit ─────────────────────────────────────
+│  checks a title or a name: one line that shows something
+├─ in ────────────────────────────────────────────
+│      field    string     the JSON name
+│      s        string
+│      limit    int        characters
+├─ out ───────────────────────────────────────────
+│      error               nil · *FieldError
+├─ example ───────────────────────────────────────
+│      "title", "\u200b", 200      →  ErrBlank
+│      "title", "two\nlines", 200  →  ErrControl
+*/
+
+// Line is for what a list shows in one row (LBE-75). Required stays the rule for a body,
+// which may have line breaks. The text is refused rather than cleaned, so what is stored
+// is always what was sent.
+func Line(field, s string, limit int) error {
+	if strings.IndexFunc(s, visible) < 0 {
+		return &FieldError{Field: field, Max: limit, Reason: ErrBlank}
+	}
+	if strings.IndexFunc(s, breaksLine) >= 0 {
+		return &FieldError{Field: field, Max: limit, Reason: ErrControl}
+	}
+
+	return Optional(field, s, limit)
+}
+
+/*
+┌─ textlimit ─────────────────────────────────────
+│  checks a title that may be left out
+├─ in ────────────────────────────────────────────
+│      field    string     the JSON name
+│      s        string
+│      limit    int        characters
+├─ out ───────────────────────────────────────────
+│      error               nil · *FieldError
+├─ example ───────────────────────────────────────
+│      "title", "", 200  →  nil
+*/
+
+// OptionalLine is Line, except that the empty string is fine: an untitled document.
+func OptionalLine(field, s string, limit int) error {
+	if s == "" {
+		return nil
+	}
+
+	return Line(field, s, limit)
+}
+
+// visible is false for a character that shows nothing by itself: whitespace, a control or
+// format character (zero-width space, joiners, BOM), a Hangul filler, a variation selector,
+// or the empty Braille cell. They stay allowed next to a visible one, because emoji and
+// several scripts are written with them.
+func visible(r rune) bool {
+	return !unicode.IsSpace(r) && r != '\u2800' &&
+		!unicode.In(r, unicode.Cc, unicode.Cf, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
+}
+
+// breaksLine is every control character, C1 included, and the two Unicode line breaks
+// that are not control characters.
+func breaksLine(r rune) bool {
+	return unicode.IsControl(r) || r == '\u2028' || r == '\u2029'
 }

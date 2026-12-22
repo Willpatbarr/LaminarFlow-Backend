@@ -315,7 +315,7 @@ func (s *Service) Create(ctx context.Context, accountID string, p CreateParams) 
 // A replay writes nothing, so it indexes nothing: the search row the original create
 // made is still there, and IndexTicket below is reached only by a real insert.
 func (s *Service) CreateIdempotent(ctx context.Context, accountID string, p CreateParams) (Ticket, bool, error) {
-	if err := textlimit.Required("title", p.Title, MaxTitleLength); err != nil {
+	if err := textlimit.Line("title", p.Title, MaxTitleLength); err != nil {
 		return Ticket{}, false, err
 	}
 	if err := textlimit.Optional("description", p.Description, MaxDescriptionLength); err != nil {
@@ -435,7 +435,7 @@ func (s *Service) Get(ctx context.Context, accountID, id string) (Ticket, error)
 */
 
 func (s *Service) Update(ctx context.Context, accountID string, p UpdateParams) (Ticket, error) {
-	if err := textlimit.Required("title", p.Title, MaxTitleLength); err != nil {
+	if err := textlimit.Line("title", p.Title, MaxTitleLength); err != nil {
 		return Ticket{}, err
 	}
 	if err := textlimit.Optional("description", p.Description, MaxDescriptionLength); err != nil {

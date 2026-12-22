@@ -60,7 +60,7 @@ type createFolderInput struct {
 	Body struct {
 		ProjectID string  `json:"project_id" required:"true" format:"uuid" doc:"Not the caller's: 422 project_not_found at body.project_id."`
 		ParentID  *string `json:"parent_id,omitempty" format:"uuid" nullable:"true" doc:"Make the folder inside this folder of the same project. Omit or null for the project's top level. Not one of the project's: 422 folder_not_found at body.parent_id."`
-		Name      string  `json:"name" required:"true" minLength:"1" maxLength:"100" doc:"1 to 100 characters (not bytes), and not only whitespace. Need not be unique."`
+		Name      string  `json:"name" required:"true" minLength:"1" maxLength:"100" doc:"1 to 100 characters (not bytes), on one line: no line breaks or control characters, and not only whitespace or invisible characters. Need not be unique."`
 	}
 }
 

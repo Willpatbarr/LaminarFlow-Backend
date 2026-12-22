@@ -358,7 +358,7 @@ func (s *Service) WriteIdempotent(ctx context.Context, p SaveParams) (Document, 
 		return Document{}, false, errors.New("document: an IdempotencyKey needs an AccountID")
 	}
 
-	if err := textlimit.Optional("title", p.Title, MaxTitleLength); err != nil {
+	if err := textlimit.OptionalLine("title", p.Title, MaxTitleLength); err != nil {
 		return Document{}, false, err
 	}
 	if err := p.checkShape(); err != nil {

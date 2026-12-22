@@ -164,7 +164,7 @@ func NewService(pool *pgxpool.Pool) *Service {
 // board view is empty on the first visit looks broken, and because the columns can only
 // be built from the team's statuses, which is knowledge this is the last place to have.
 func (s *Service) Create(ctx context.Context, accountID string, p CreateParams) (Project, error) {
-	if err := textlimit.Required("name", p.Name, MaxNameLength); err != nil {
+	if err := textlimit.Line("name", p.Name, MaxNameLength); err != nil {
 		return Project{}, err
 	}
 
@@ -361,7 +361,7 @@ type UpdateParams struct {
 // Changing the key changes the id of every ticket in the project, because a ticket
 // stores its number and reads the letters from here. The numbers do not move.
 func (s *Service) Update(ctx context.Context, accountID, id string, p UpdateParams) (Project, error) {
-	if err := textlimit.Required("name", p.Name, MaxNameLength); err != nil {
+	if err := textlimit.Line("name", p.Name, MaxNameLength); err != nil {
 		return Project{}, err
 	}
 

@@ -116,7 +116,7 @@ func validCategory(c string) bool {
 
 func checkStatusFields(name, color, category *string) error {
 	if name != nil {
-		if err := textlimit.Required("name", *name, MaxStatusNameLength); err != nil {
+		if err := textlimit.Line("name", *name, MaxStatusNameLength); err != nil {
 			return err
 		}
 	}

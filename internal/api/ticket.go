@@ -206,7 +206,7 @@ type createTicketInput struct {
 	IdempotencyKey string `header:"Idempotency-Key" maxLength:"128" pattern:"^[ -~]+$" example:"2b0a7c9e-5d1f-4c8e-9a53-0f2f8d6b1e47" doc:"Makes the create safe to retry. The same key from the same account returns the ticket the first call created instead of creating another - the original's current state, with Idempotent-Replayed: true. 1 to 128 printable ASCII characters; a UUID is ideal. Keys are per account and never expire. A replay ignores the body it carries: send a new key for a different ticket. Omit it for a plain create."`
 	Body           struct {
 		ProjectID   string  `json:"project_id" required:"true" format:"uuid"`
-		Title       string  `json:"title" required:"true" minLength:"1" maxLength:"200" doc:"1 to 200 characters (not bytes), and not only whitespace."`
+		Title       string  `json:"title" required:"true" minLength:"1" maxLength:"200" doc:"1 to 200 characters (not bytes), on one line: no line breaks or control characters, and not only whitespace or invisible characters."`
 		Description string  `json:"description,omitempty" maxLength:"50000" doc:"Up to 50,000 characters (not bytes). Omit for none."`
 		StatusID    *string `json:"status_id,omitempty" format:"uuid" nullable:"true" doc:"Must be a status of the project's team, or status_not_found. Omit, or null, for no status."`
 		AssigneeID  *string `json:"assignee_id,omitempty" format:"uuid" nullable:"true" doc:"Must be a member of the project's workspace, or assignee_not_found. Omit, or null, for unassigned."`
@@ -284,7 +284,7 @@ type updateTicketInput struct {
 	ID string `path:"id" format:"uuid"`
 	Preconditioned
 	Body struct {
-		Title       string  `json:"title" required:"true" minLength:"1" maxLength:"200" doc:"1 to 200 characters (not bytes), and not only whitespace."`
+		Title       string  `json:"title" required:"true" minLength:"1" maxLength:"200" doc:"1 to 200 characters (not bytes), on one line: no line breaks or control characters, and not only whitespace or invisible characters."`
 		Description string  `json:"description" maxLength:"50000" doc:"Up to 50,000 characters (not bytes)."`
 		StatusID    *string `json:"status_id" format:"uuid" doc:"Must be a status of the ticket's project's team, or status_not_found. Null clears it."`
 		AssigneeID  *string `json:"assignee_id" format:"uuid" doc:"Must be a member of the ticket's workspace, or assignee_not_found. Null clears it."`
