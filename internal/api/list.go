@@ -5,6 +5,7 @@
 ║      registerList          func
 ║      listSpec              struct
 ║      listPage              struct
+║      listFaults            middleware
 ║      CodeFilterInvalid     const
 ║      CodeBadCursor         const
 ║      CodeCursorMismatch    const
@@ -40,6 +41,8 @@ const (
 	CodeCursorMismatch = "cursor_mismatch"
 )
 
+const filterInvalidDetail = "the filter, sort or page size was not accepted"
+
 // listRequest is the body of every list operation, and it is the same type for every
 // resource - which is the answer to the tension LAM-59 flagged between one generic
 // handler and an honest OpenAPI document.
@@ -56,7 +59,7 @@ const (
 type listRequest struct {
 	Filter *filter.Group  `json:"filter,omitempty" doc:"Conditions and nested groups. Omitted means every row the caller may see."`
 	Sort   []filter.Order `json:"sort,omitempty" doc:"Sort keys, most significant first. A unique tiebreak is always appended."`
-	Limit  int            `json:"limit,omitempty" minimum:"1" maximum:"200" doc:"Rows per page. Omitted means 50. Over the maximum is rejected, not clamped."`
+	Limit  int            `json:"limit,omitempty" minimum:"0" maximum:"200" doc:"Rows per page. Omitted or 0 means 50. Over the maximum is rejected, not clamped."`
 	Cursor string         `json:"cursor,omitempty" doc:"next_cursor from the previous page. Opaque - do not construct or parse it."`
 }
 
@@ -143,6 +146,7 @@ func registerList[T any](api huma.API, spec listSpec[T]) {
 		Summary:     spec.Summary,
 		Description: listDescription(spec.Fields),
 		Metadata:    needs(spec.Permission),
+		Middlewares: huma.Middlewares{listFaults},
 	}, func(ctx context.Context, in *listInput) (*listOutput[T], error) {
 		me, _ := auth.FromContext(ctx)
 
@@ -203,6 +207,40 @@ func listDescription(fields filter.Schema) string {
 	return b.String()
 }
 
+type listFaultsKey struct{}
+
+// listFaults marks a request as a list's, so a schema fault huma raises itself can be given
+// the list's code (LBE-63). huma checks the body before the list compiler runs, and the
+// bounds stay in the schema because the document publishes them from there.
+//
+// It is the operation's own middleware, not Metadata, so that it covers only what huma
+// raises after it: the API-wide checks before it keep their own codes.
+func listFaults(ctx huma.Context, next func(huma.Context)) {
+	next(huma.WithValue(ctx, listFaultsKey{}, true))
+}
+
+// asListFault turns e into filter_invalid when it is a list's 422 with an entry in the
+// filter, the sort or the page size. Any other fault in the body, a cursor of the wrong
+// type or an unknown member, keeps the derived code.
+func asListFault(ctx huma.Context, e *Error) {
+	if e.Status != http.StatusUnprocessableEntity || ctx.Context().Value(listFaultsKey{}) == nil {
+		return
+	}
+
+	for _, d := range e.Errors {
+		segs := locationSegments(d.Location)
+		if len(segs) < 2 || segs[0] != "body" {
+			continue
+		}
+
+		switch segs[1] {
+		case "filter", "sort", "limit":
+			e.Code, e.Detail = CodeFilterInvalid, filterInvalidDetail
+			return
+		}
+	}
+}
+
 // listError maps what a list can fail with onto the envelope.
 //
 // A filter fault is a 422 carrying one errors entry per problem, each located at the
@@ -211,8 +249,7 @@ func listDescription(fields filter.Schema) string {
 func listError(err error) error {
 	var fe *filter.Error
 	if errors.As(err, &fe) {
-		out := NewError(http.StatusUnprocessableEntity, CodeFilterInvalid,
-			"the filter, sort or page size was not accepted")
+		out := NewError(http.StatusUnprocessableEntity, CodeFilterInvalid, filterInvalidDetail)
 
 		for _, f := range fe.Faults {
 			out.Errors = append(out.Errors, &huma.ErrorDetail{

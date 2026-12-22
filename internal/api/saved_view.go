@@ -69,7 +69,7 @@ type listSavedViewsInput struct {
 	Body struct {
 		TeamID    string  `json:"team_id" required:"true" format:"uuid"`
 		ProjectID *string `json:"project_id,omitempty" format:"uuid" doc:"With it, that project's views plus the team-wide ones. Omit for every view of the team."`
-		Limit     int     `json:"limit,omitempty" minimum:"1" maximum:"200" doc:"Rows per page. Omitted means 50. Over the maximum is rejected, not clamped."`
+		Limit     int     `json:"limit,omitempty" minimum:"0" maximum:"200" doc:"Rows per page. Omitted or 0 means 50. Over the maximum is rejected, not clamped."`
 		Cursor    string  `json:"cursor,omitempty" doc:"next_cursor from the previous page. Opaque - do not construct or parse it."`
 	}
 }
@@ -190,7 +190,8 @@ func registerSavedViews(api huma.API, svc *savedview.Service, idem *idempotency.
 		Summary:     "List the views the caller can open (a read - POST for the body)",
 		Description: "The caller's own private views plus every shared view of the team, by name. With `project_id`, that project's views and the team-wide ones; " +
 			"without it, every view of the team. Keyset pagination as the other lists: pass `next_cursor` back as `cursor`.",
-		Metadata: needs(auth.TicketRead),
+		Metadata:    needs(auth.TicketRead),
+		Middlewares: huma.Middlewares{listFaults},
 	}, func(ctx context.Context, in *listSavedViewsInput) (*listOutput[savedViewBody], error) {
 		me, _ := auth.FromContext(ctx)
 

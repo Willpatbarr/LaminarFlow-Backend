@@ -175,3 +175,62 @@ func TestListWithoutACookieIs401(t *testing.T) {
 		t.Errorf("status = %d, want 401", rec.Code)
 	}
 }
+
+// LBE-63. huma checks the schema before the list compiler runs, so a page size or sort it
+// refuses has to be given the list's code there. The status and the location stay huma's.
+func TestAListSchemaFaultIsFilterInvalid(t *testing.T) {
+	mux, _ := registrationMux(t, false)
+	me, cookie := register(t, mux, "will@example.com")
+	teamID := createTeam(t, mux, cookie, me.WorkspaceID, "Beacon").ID
+
+	for _, tc := range []struct {
+		name, path string
+		body       map[string]any
+		code       string
+		location   string
+	}{
+		{"over the maximum", "/tickets/list", map[string]any{"limit": filter.MaxLimit + 1}, CodeFilterInvalid, "body.limit"},
+		{"negative", "/tickets/list", map[string]any{"limit": -1}, CodeFilterInvalid, "body.limit"},
+		{"not a number", "/tickets/list", map[string]any{"limit": "ten"}, CodeFilterInvalid, "body.limit"},
+		{"sort without desc", "/tickets/list", map[string]any{"sort": []map[string]any{{"field": "position"}}}, CodeFilterInvalid, "body.sort[0]"},
+		{"filter without op", "/tickets/list", map[string]any{"filter": map[string]any{}}, CodeFilterInvalid, "body.filter"},
+		{"comments", "/comments/list", map[string]any{"limit": filter.MaxLimit + 1}, CodeFilterInvalid, "body.limit"},
+		{"documents", "/documents/list", map[string]any{"limit": filter.MaxLimit + 1}, CodeFilterInvalid, "body.limit"},
+		{"saved views", "/saved-views/list", map[string]any{"team_id": teamID, "limit": filter.MaxLimit + 1}, CodeFilterInvalid, "body.limit"},
+
+		// Not the filter, the sort or the page size, so not the list's code.
+		{"cursor of the wrong type", "/tickets/list", map[string]any{"cursor": 1}, "unprocessable_entity", "body.cursor"},
+		{"null character in the filter", "/tickets/list", map[string]any{"filter": map[string]any{"op": "a\x00"}}, "unprocessable_entity", "body.filter.op"},
+		{"unknown member", "/tickets/list", map[string]any{"limits": 1}, "unprocessable_entity", "body.limits"},
+		{"not a list", "/teams", map[string]any{"workspace_id": me.WorkspaceID, "name": "x", "limit": 1}, "unprocessable_entity", "body.limit"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := call(t, mux, http.MethodPost, V1+tc.path, tc.body, cookie)
+			if rec.Code != http.StatusUnprocessableEntity {
+				t.Fatalf("status %d, want 422, body %s", rec.Code, rec.Body)
+			}
+
+			e := errorOf(t, rec)
+			if e.Code != tc.code || len(e.Errors) != 1 || e.Errors[0].Location != tc.location {
+				t.Errorf("want one %s at %s, body %s", tc.code, tc.location, rec.Body)
+			}
+		})
+	}
+}
+
+// BU-26: a limit of 0 is the default page size, as the services have always read it.
+func TestAListLimitOfZeroIsTheDefault(t *testing.T) {
+	mux, _ := registrationMux(t, false)
+	me, cookie := register(t, mux, "will@example.com")
+	teamID := createTeam(t, mux, cookie, me.WorkspaceID, "Beacon").ID
+
+	for path, body := range map[string]map[string]any{
+		"/tickets/list":     {"limit": 0},
+		"/documents/list":   {"limit": 0},
+		"/saved-views/list": {"limit": 0, "team_id": teamID},
+	} {
+		if rec := call(t, mux, http.MethodPost, V1+path, body, cookie); rec.Code != http.StatusOK {
+			t.Errorf("%s: status %d, want 200, body %s", path, rec.Code, rec.Body)
+		}
+	}
+}

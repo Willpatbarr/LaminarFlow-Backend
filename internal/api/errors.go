@@ -202,6 +202,16 @@ func useErrorEnvelope() {
 
 		return &Error{ErrorModel: *base, Code: defaultCode(status)}
 	}
+
+	// The same, where huma has the request at hand: a list's schema faults have a code.
+	huma.NewErrorWithContext = func(ctx huma.Context, status int, msg string, errs ...error) huma.StatusError {
+		err := huma.NewError(status, msg, errs...)
+		if e, ok := err.(*Error); ok {
+			asListFault(ctx, e)
+		}
+
+		return err
+	}
 }
 
 /*
