@@ -218,30 +218,40 @@ func registerMCPDashboard(s *mcp.Server, perms map[string]auth.Permission, d *mc
 			if err != nil {
 				return nil, projectError(err)
 			}
-			dash, err := d.dashboards.Get(ctx, me.AccountID)
-			if err != nil {
-				return nil, dashboardError(err)
-			}
 
-			change := dashboard.Change{Do: dashboard.AddProject, ProjectID: p.ID, Hue: strings.ToLower(in.Color), Symbol: in.Icon}
-			changes := []dashboard.Change{change}
-
-			at := slices.IndexFunc(dash.Boxes, func(b dashboard.Box) bool { return b.ProjectID == p.ID })
-			if at < 0 {
-				changes[0].Position = fromOne(in.Position)
-			} else {
-				changes[0].Do = dashboard.SetProject
-				if in.Position > 0 {
-					rest := slices.Delete(slices.Clone(dash.Boxes), at, at+1)
-					move := dashboard.Change{Do: dashboard.MoveProject, ProjectID: p.ID}
-					if in.Position <= len(rest) {
-						move.BeforeProjectID = rest[in.Position-1].ProjectID
-					}
-					changes = append(changes, move)
+			// The app can add the same project after this has read the dashboard. The box is then
+			// there to change, so read again.
+			for {
+				dash, err := d.dashboards.Get(ctx, me.AccountID)
+				if err != nil {
+					return nil, dashboardError(err)
 				}
-			}
 
-			return d.change(ctx, me, p.ID, changes...)
+				change := dashboard.Change{Do: dashboard.AddProject, ProjectID: p.ID, Hue: strings.ToLower(in.Color), Symbol: in.Icon}
+				changes := []dashboard.Change{change}
+
+				at := slices.IndexFunc(dash.Boxes, func(b dashboard.Box) bool { return b.ProjectID == p.ID })
+				if at < 0 {
+					changes[0].Position = fromOne(in.Position)
+				} else {
+					changes[0].Do = dashboard.SetProject
+					if in.Position > 0 {
+						rest := slices.Delete(slices.Clone(dash.Boxes), at, at+1)
+						move := dashboard.Change{Do: dashboard.MoveProject, ProjectID: p.ID}
+						if in.Position <= len(rest) {
+							move.BeforeProjectID = rest[in.Position-1].ProjectID
+						}
+						changes = append(changes, move)
+					}
+				}
+
+				out, err := d.change(ctx, me, p.ID, changes...)
+				if errors.Is(err, dashboard.ErrBoxExists) {
+					continue
+				}
+
+				return out, err
+			}
 		})
 
 	addMCPTool(s, perms, "remove_dashboard_project",
