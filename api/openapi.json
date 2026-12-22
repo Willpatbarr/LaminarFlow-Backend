@@ -684,7 +684,7 @@
             "$ref": "#/components/schemas/DashboardBody"
           },
           "skipped": {
-            "description": "The index in changes of each one that was not made, because what it names is gone or already there, it does not fit, or it is not valid.",
+            "description": "The index in changes of each one that was not made, because what it names is gone, out of your reach or already there, it does not fit, or it is not valid.",
             "items": {
               "format": "int64",
               "type": "integer"
@@ -7740,7 +7740,7 @@
     },
     "/api/v1/dashboard/changes": {
       "post": {
-        "description": "A list of small changes rather than a whole layout, so two devices (or a person and an agent) changing it at once keep both changes. A change that no longer applies is skipped and listed in `skipped`, which makes sending the same changes again safe. Announced as `dashboard.updated`, to this account's connections only.",
+        "description": "A list of small changes rather than a whole layout, so two devices (or a person and an agent) changing it at once keep both changes. A change that no longer applies is skipped and listed in `skipped`, which makes sending the same changes again safe. So is one naming a project, status, milestone or pinned thing you cannot read, or a status or milestone that is not the project's; an add_project with such a piece is skipped whole. Announced as `dashboard.updated`, to this account's connections only.",
         "operationId": "change-dashboard",
         "requestBody": {
           "content": {

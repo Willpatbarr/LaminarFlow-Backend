@@ -16,12 +16,15 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/account"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/auth"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/dashboard"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/realtime"
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/team"
 
 	"github.com/danielgtaylor/huma/v2"
 )
@@ -65,7 +68,7 @@ type changeDashboardInput struct {
 type changeDashboardOutput struct {
 	Body struct {
 		Dashboard dashboardBody `json:"dashboard"`
-		Skipped   []int         `json:"skipped" nullable:"false" doc:"The index in changes of each one that was not made, because what it names is gone or already there, it does not fit, or it is not valid."`
+		Skipped   []int         `json:"skipped" nullable:"false" doc:"The index in changes of each one that was not made, because what it names is gone, out of your reach or already there, it does not fit, or it is not valid."`
 	}
 }
 
@@ -136,14 +139,13 @@ func (f ticketFeed) publishDashboard(ctx context.Context, accounts *account.Serv
 │  registers the dashboard operations
 ├─ in ────────────────────────────────────────────
 │      api         huma.API
-│      svc         *dashboard.Service    nil only for cmd/openapi
-│      accounts    *account.Service      names the caller's workspace, to publish
-│      feed        ticketFeed            publishes each committed write
+│      d           *mcpDeps    the services the MCP dashboard tools check ids with, so both
+│                              ways in agree; they are nil only for cmd/openapi
 ├─ example ───────────────────────────────────────
 │      →  GET /api/v1/dashboard
 */
 
-func registerDashboard(api huma.API, svc *dashboard.Service, accounts *account.Service, feed ticketFeed) {
+func registerDashboard(api huma.API, d *mcpDeps) {
 
 	huma.Register(api, huma.Operation{
 		OperationID: "get-dashboard",
@@ -156,12 +158,12 @@ func registerDashboard(api huma.API, svc *dashboard.Service, accounts *account.S
 	}, func(ctx context.Context, _ *struct{}) (*dashboardOutput, error) {
 		me, _ := auth.FromContext(ctx)
 
-		d, err := svc.Get(ctx, me.AccountID)
+		dash, err := d.dashboards.Get(ctx, me.AccountID)
 		if err != nil {
 			return nil, dashboardError(err)
 		}
 
-		return &dashboardOutput{Body: asDashboardBody(d)}, nil
+		return &dashboardOutput{Body: asDashboardBody(dash)}, nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -171,23 +173,150 @@ func registerDashboard(api huma.API, svc *dashboard.Service, accounts *account.S
 		Summary:     "Change your dashboard",
 		Description: "A list of small changes rather than a whole layout, so two devices (or a person and an agent) changing it at once keep both changes. " +
 			"A change that no longer applies is skipped and listed in `skipped`, which makes sending the same changes again safe. " +
+			"So is one naming a project, status, milestone or pinned thing you cannot read, or a status or milestone that is not the project's; " +
+			"an add_project with such a piece is skipped whole. " +
 			"Announced as `dashboard.updated`, to this account's connections only.",
 		Metadata: needs(auth.TicketWrite),
 	}, func(ctx context.Context, in *changeDashboardInput) (*changeDashboardOutput, error) {
 		me, _ := auth.FromContext(ctx)
 
-		res, err := svc.Apply(ctx, me.AccountID, in.Body.Changes, false)
+		sent, skipped, err := d.readableChanges(ctx, me, in.Body.Changes)
+		if err != nil {
+			return nil, err
+		}
+
+		changes := make([]dashboard.Change, len(sent))
+		for i, at := range sent {
+			changes[i] = in.Body.Changes[at]
+		}
+		res, err := d.dashboards.Apply(ctx, me.AccountID, changes, false)
 		if err != nil {
 			return nil, dashboardError(err)
 		}
+		for _, i := range res.Skipped {
+			skipped = append(skipped, sent[i])
+		}
+		slices.Sort(skipped)
 		if res.Changed {
-			feed.publishDashboard(ctx, accounts, me.AccountID, res.Dashboard)
+			d.feed.publishDashboard(ctx, d.accounts, me.AccountID, res.Dashboard)
 		}
 
 		out := &changeDashboardOutput{}
 		out.Body.Dashboard = asDashboardBody(res.Dashboard)
-		out.Body.Skipped = append([]int{}, res.Skipped...)
+		out.Body.Skipped = append([]int{}, skipped...)
 
 		return out, nil
 	})
+}
+
+// readableChanges splits changes, by index, into those to make and those to skip because
+// they name something the caller cannot read. A failed lookup is an error rather than a skip:
+// the app would take a skip as the answer and drop the change.
+//
+// The changes are followed as they go, since a set_piece does not say which project it is
+// about and may follow the add_piece it changes. This is done before Apply and not inside it,
+// where each lookup would wait for a second connection while holding the first.
+func (d *mcpDeps) readableChanges(ctx context.Context, me auth.Identity, changes []dashboard.Change) (send, skip []int, err error) {
+	dash, err := d.dashboards.Get(ctx, me.AccountID)
+	if err != nil {
+		return nil, nil, dashboardError(err)
+	}
+
+	boxes := dash.Boxes
+	for i, c := range changes {
+		ok, err := d.canReadChange(ctx, me, boxes, c)
+		if err != nil && !gone(err) {
+			return nil, nil, err
+		}
+		if !ok {
+			skip = append(skip, i)
+
+			continue
+		}
+		send = append(send, i)
+		boxes = dashboard.After(boxes, c)
+	}
+
+	return send, skip, nil
+}
+
+// canReadChange is whether the caller can read everything c puts on the dashboard. The 404 of
+// something gone or out of reach comes back as the error. What is wrong in c itself is left to
+// Apply, which skips it.
+func (d *mcpDeps) canReadChange(ctx context.Context, me auth.Identity, boxes []dashboard.Box, c dashboard.Change) (bool, error) {
+	projectID, pieces := strings.ToLower(c.ProjectID), c.Pieces
+
+	switch c.Do {
+	case dashboard.AddProject:
+		if len(pieces) > dashboard.Capacity {
+			return true, nil // never fits, so there is no need to look any of it up
+		}
+	case dashboard.AddPiece, dashboard.SetPiece:
+		if c.Piece == nil {
+			return true, nil
+		}
+		pieces = []dashboard.Piece{*c.Piece}
+	default:
+		return true, nil
+	}
+
+	if c.Do == dashboard.SetPiece {
+		box, _, ok := dashboard.Find(boxes, c.Piece.ID)
+		if !ok {
+			return false, nil
+		}
+		projectID = box.ProjectID
+	} else {
+		if !dashboard.IsID(projectID) {
+			return true, nil
+		}
+		if _, err := d.projects.Get(ctx, me.AccountID, projectID); err != nil {
+			return false, projectError(err)
+		}
+	}
+
+	for _, p := range pieces {
+		if ok, err := d.canReadPiece(ctx, me, projectID, p); !ok || err != nil {
+			return false, err
+		}
+	}
+
+	return true, nil
+}
+
+// canReadPiece holds a piece to what save_dashboard_piece does (fillPiece): a status of the
+// project's team, a milestone of the project, and a pin the caller can open.
+func (d *mcpDeps) canReadPiece(ctx context.Context, me auth.Identity, projectID string, p dashboard.Piece) (bool, error) {
+	switch p.Kind {
+	case dashboard.Count, dashboard.List:
+		id := strings.ToLower(strOrEmpty(p.StatusID))
+		if !dashboard.IsID(id) {
+			return true, nil
+		}
+		statuses, err := d.statusesOf(ctx, me, projectID)
+
+		return slices.ContainsFunc(statuses, func(st team.Status) bool { return st.ID == id }), err
+
+	case dashboard.Milestone, dashboard.Progress:
+		id := strOrEmpty(p.MilestoneID)
+		if !dashboard.IsID(id) {
+			return true, nil
+		}
+		m, err := d.milestones.Get(ctx, me.AccountID, id)
+		if err != nil {
+			return false, milestoneError(err)
+		}
+
+		return m.ProjectID == projectID, nil
+
+	case dashboard.PinKind:
+		if p.Pin == nil || p.Pin.Type == dashboard.PinLink || !dashboard.IsID(p.Pin.ID) {
+			return true, nil
+		}
+		_, err := d.pinTitle(ctx, me, *p.Pin)
+
+		return err == nil, err
+	}
+
+	return true, nil
 }

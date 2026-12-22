@@ -113,6 +113,9 @@ type Result struct {
 // the change having worked, and a box someone else removed takes its later changes with it.
 // One bad change must not hold up the ones queued behind it either, so every failure skips.
 // Strict is for an agent, which needs to be told.
+//
+// Whether the account can read what a change names is not looked up here: the caller has
+// done that (internal/api: readableChanges, and the MCP tools).
 func (s *Service) Apply(ctx context.Context, accountID string, changes []Change, strict bool) (Result, error) {
 	var res Result
 

@@ -1,7 +1,9 @@
 package api
 
 import (
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -89,6 +91,93 @@ func TestSendingTheSameChangesAgainIsSafe(t *testing.T) {
 	again, skipped := f.changed(t, f.willC, changes...)
 	if again.Version != first.Version || len(skipped) != 4 || len(again.Projects[0].Pieces) != 2 {
 		t.Errorf("again = %+v, skipped %v; want nothing written", again, skipped)
+	}
+}
+
+// The MCP tools refuse these; here the change that names one is skipped, and the rest are made.
+func TestADashboardOnlyTakesWhatItsOwnerCanRead(t *testing.T) {
+	f := newFeed(t)
+	const nothing = "00000000-0000-4000-8000-00000000dead"
+
+	// Carol's things are in another workspace.
+	team := createTeam(t, f.mux, f.carolC, f.carol.WorkspaceID, "Elsewhere")
+	hers := createProject(t, f.mux, f.carolC, team.ID, "Other")
+	herTicket := f.createIn(t, f.carolC, hers.ID, "Hers")
+	rec := call(t, f.mux, http.MethodPost, V1+"/milestones", map[string]any{"project_id": hers.ID, "name": "Hers"}, f.carolC)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("create carol's milestone: %d - %.200s", rec.Code, rec.Body)
+	}
+	var herMilestone hParent
+	decode(t, rec, &herMilestone)
+
+	// Will can read this one, but it is not a milestone of the box's project.
+	second := createProject(t, f.mux, f.willC, f.project.TeamID, "Second")
+	rec = call(t, f.mux, http.MethodPost, V1+"/milestones", map[string]any{"project_id": second.ID, "name": "Not Core's"}, f.willC)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("create the second project's milestone: %d - %.200s", rec.Code, rec.Body)
+	}
+	var otherMilestone hParent
+	decode(t, rec, &otherMilestone)
+
+	pin := func(typ, id string) map[string]any {
+		return map[string]any{"id": pieceTwo, "kind": "pin", "pin": map[string]any{"type": typ, "id": id}}
+	}
+	bad := map[string]map[string]any{
+		"unknown status":              {"id": pieceTwo, "kind": "count", "status_id": nothing},
+		"another team's status":       {"id": pieceTwo, "kind": "list", "status_id": team.Statuses[0].ID},
+		"unknown milestone":           {"id": pieceTwo, "kind": "milestone", "milestone_id": nothing},
+		"another workspace milestone": {"id": pieceTwo, "kind": "progress", "milestone_id": herMilestone.ID},
+		"another project's milestone": {"id": pieceTwo, "kind": "progress", "milestone_id": otherMilestone.ID},
+		"another workspace ticket":    pin("ticket", herTicket.ID),
+	}
+	for _, typ := range []string{"ticket", "document", "folder", "epic", "sprint", "milestone", "view"} {
+		bad["unknown "+typ+" pin"] = pin(typ, nothing)
+	}
+
+	// A project that cannot be read, and what is then said about its box.
+	for name, id := range map[string]string{"unknown": nothing, "another workspace's": hers.ID} {
+		d, skipped := f.changed(t, f.willC,
+			map[string]any{"do": "add_project", "project_id": id},
+			map[string]any{"do": "add_piece", "project_id": id, "piece": map[string]any{"id": pieceOne, "kind": "count"}})
+		if d.Version != 0 || !slices.Equal(skipped, []int{0, 1}) {
+			t.Errorf("%s project: %+v, skipped %v; want nothing stored", name, d, skipped)
+		}
+	}
+	for name, piece := range bad {
+		d, skipped := f.changed(t, f.willC, map[string]any{"do": "add_project", "project_id": f.project.ID, "pieces": []any{piece}})
+		if d.Version != 0 || !slices.Equal(skipped, []int{0}) {
+			t.Fatalf("add_project with %s: %+v, skipped %v; want nothing stored", name, d, skipped)
+		}
+	}
+
+	// The good changes around a bad one are made, and skipped counts in what was sent.
+	statuses, m, tk := f.team(t).Statuses, f.milestone(t, "Mine"), f.create(t, f.willC, "Mine")
+	first := map[string]any{"id": pieceOne, "kind": "count", "status_id": strings.ToUpper(statuses[0].ID)}
+	f.changed(t, f.willC, map[string]any{"do": "add_project", "project_id": strings.ToUpper(f.project.ID)})
+	for name, piece := range bad {
+		instead := maps.Clone(piece)
+		instead["id"] = pieceOne
+
+		d, skipped := f.changed(t, f.willC,
+			map[string]any{"do": "add_piece", "project_id": f.project.ID, "piece": piece},
+			map[string]any{"do": "add_piece", "project_id": f.project.ID, "piece": first},
+			map[string]any{"do": "set_piece", "piece": instead},
+			map[string]any{"do": "set_project", "project_id": f.project.ID, "hue": "blue"})
+		if !slices.Equal(skipped, []int{0, 2}) || len(d.Projects) != 1 || len(d.Projects[0].Pieces) != 1 || d.Projects[0].Hue != "blue" {
+			t.Fatalf("%s: %+v, skipped %v; want 0 and 2 skipped", name, d, skipped)
+		}
+		if p := d.Projects[0].Pieces[0]; p.ID != pieceOne || p.StatusID == nil || *p.StatusID != statuses[0].ID {
+			t.Errorf("%s: the piece left = %+v", name, p)
+		}
+		f.changed(t, f.willC, map[string]any{"do": "remove_piece", "piece_id": pieceOne})
+	}
+
+	if d, skipped := f.changed(t, f.willC,
+		map[string]any{"do": "add_piece", "project_id": f.project.ID, "piece": first},
+		map[string]any{"do": "set_piece", "piece": map[string]any{"id": pieceOne, "kind": "milestone", "milestone_id": m.ID}},
+		map[string]any{"do": "add_piece", "project_id": f.project.ID, "piece": pin("ticket", tk.ID)},
+	); len(skipped) != 0 || len(d.Projects[0].Pieces) != 2 {
+		t.Errorf("what will can read: %+v, skipped %v", d, skipped)
 	}
 }
 

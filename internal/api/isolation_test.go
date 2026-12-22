@@ -55,9 +55,6 @@ type isoProbe struct {
 	// multipart: the body is an upload owned by the ticket named in owner.
 	multipart bool
 	owner     string
-	// dashboard: the answer is Bob's own dashboard, which holds the id of Alice's project
-	// because Bob put it there (an id he sent; it shows him nothing of the project).
-	dashboard bool
 }
 
 // isoProbes is every operation of the OpenAPI document. {x} is Alice's x; {b_x} is Bob's.
@@ -117,8 +114,8 @@ func isoProbes() map[string]isoProbe {
 		"DELETE " + V1 + "/comments/{comment}": {},
 		"PUT " + V1 + "/comments/{comment}":    {body: map[string]any{"body": "x"}},
 
-		"GET " + V1 + "/dashboard":          {self: true, dashboard: true},
-		"POST " + V1 + "/dashboard/changes": {self: true, dashboard: true, body: map[string]any{"changes": []any{map[string]any{"do": "add_project", "project_id": "{project}"}}}},
+		"GET " + V1 + "/dashboard":          {self: true},
+		"POST " + V1 + "/dashboard/changes": {self: true, body: map[string]any{"changes": []any{map[string]any{"do": "add_project", "project_id": "{project}"}}}},
 
 		"POST " + V1 + "/document-folders":            {body: map[string]any{"project_id": "{project}", "name": "x"}},
 		"POST " + V1 + "/document-folders/list":       {body: map[string]any{"project_id": "{project}"}},
@@ -272,8 +269,7 @@ func isoTools() map[string]struct {
 	args map[string]any
 	self bool
 } {
-	// self here also covers the dashboard tools that act on Bob's own dashboard, which holds
-	// Alice's project id because Bob put it there (see isoProbe.dashboard).
+	// self here also covers the dashboard tools that act on Bob's own dashboard.
 	type row = struct {
 		args map[string]any
 		self bool
@@ -553,9 +549,6 @@ func (w *isoWorld) run(t *testing.T, p isoProbe, fake bool) isoResult {
 		rec = call(t, w.f.mux, p.method, path, body, cookie, header...)
 	}
 
-	if p.dashboard {
-		sent += w.ids["project"]
-	}
 	res := isoResult{status: rec.Code, body: rec.Body.String(), sent: sent}
 	var e struct {
 		Code   string `json:"code"`
@@ -742,9 +735,6 @@ func TestAnOutsiderGetsNothing(t *testing.T) {
 				return m, filled
 			}
 			realArgs, sent := args(false)
-			if strings.Contains(name, "dashboard") {
-				sent += w.ids["project"] // Bob's own dashboard holds the id he put there
-			}
 			text, isErr := mcpCall(t, cs, name, realArgs)
 			if s := w.leak(text, sent); s != "" {
 				t.Errorf("tool %s carries %q: %.400s", name, s, text)
@@ -773,11 +763,7 @@ func TestAnOutsiderGetsNothing(t *testing.T) {
 	})
 
 	for name, content := range w.exportFiles(t, w.bobC) {
-		known := ""
-		if name == "dashboards.json" {
-			known = w.ids["project"] // the id Bob put on his own dashboard
-		}
-		if s := w.leak(content, known); s != "" {
+		if s := w.leak(content, ""); s != "" {
 			t.Errorf("Bob's export %s carries %q", name, s)
 		}
 	}
@@ -807,11 +793,7 @@ func TestAnOutsiderGetsNothing(t *testing.T) {
 	// Reading past a deadline closes a coder/websocket connection, so Bob's first sockets are
 	// checked here and fresh ones listen to Alice's writes.
 	for _, frame := range append(drain(bobSocket), drain(bobTokenSocket)...) {
-		known := ""
-		if strings.Contains(frame, `"type":"dashboard.updated"`) {
-			known = w.ids["project"] // Bob's own dashboard, holding the id he put there
-		}
-		if s := w.leak(frame, known); s != "" {
+		if s := w.leak(frame, ""); s != "" {
 			t.Errorf("Bob's socket got a frame carrying %q during the probes: %.300s", s, frame)
 		}
 	}
