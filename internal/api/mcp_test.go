@@ -535,3 +535,117 @@ func TestMCPListTicketsByTeamCoversEveryProject(t *testing.T) {
 		t.Errorf("list_tickets team_id = %d tickets (has_more %v), want both, the last project's included", len(list.Items), list.HasMore)
 	}
 }
+
+// LBE-56. An id argument that is not a UUID - the human ticket id, nothing, a UUID with a
+// wrong character - is a 422 that names the argument, not internal_server_error.
+func TestMCPRefusesAnIDThatIsNotAUUID(t *testing.T) {
+	f := newFeed(t)
+	tk := f.ticketWith(t, "Untouched", "")
+	cs := f.agent(t, "ticket:read", "ticket:write", "team:read", "project:read", "project:write")
+
+	var doc documentBody
+	mcpOK(t, cs, "save_document", map[string]any{"title": "Notes", "project_id": f.project.ID}, &doc)
+
+	refused := func(tool, arg string, args map[string]any) {
+		t.Helper()
+
+		text, isErr := mcpCall(t, cs, tool, args)
+		var e struct {
+			Code   string `json:"code"`
+			Status int    `json:"status"`
+			Errors []struct {
+				Location string `json:"location"`
+				Message  string `json:"message"`
+			} `json:"errors"`
+		}
+		if err := json.Unmarshal([]byte(text), &e); err != nil {
+			t.Fatalf("%s %v: %q is not JSON: %v", tool, args, text, err)
+		}
+		if !isErr || e.Code != "unprocessable_entity" || e.Status != http.StatusUnprocessableEntity ||
+			len(e.Errors) != 1 || e.Errors[0].Location != "arguments."+arg || !strings.Contains(e.Errors[0].Message, "UUID") {
+			t.Errorf("%s %v: isError %v, %s - want unprocessable_entity at arguments.%s", tool, args, isErr, text, arg)
+		}
+	}
+
+	// with is args with one more argument.
+	with := func(args map[string]any, name string, v any) map[string]any {
+		out := map[string]any{name: v}
+		for k, a := range args {
+			out[k] = a
+		}
+
+		return out
+	}
+
+	malformed := []string{"BEA-1", tk.ID[:len(tk.ID)-1] + "z"}
+
+	// Ids a tool cannot do without: empty is refused too.
+	for _, c := range []struct {
+		tool, arg string
+		rest      map[string]any
+	}{
+		{"get_ticket", "id", nil},
+		{"update_ticket", "id", map[string]any{"title": "Changed"}},
+		{"move_ticket", "id", map[string]any{"status": "Done"}},
+		{"move_ticket", "id", map[string]any{"status_id": f.team(t).Statuses[0].ID}},
+		{"get_document", "id", nil},
+		{"create_ticket", "project_id", map[string]any{"title": "Nope"}},
+		{"list_statuses", "team_id", nil},
+		{"list_labels", "team_id", nil},
+		{"list_views", "team_id", nil},
+		{"list_sprints", "project_id", nil},
+		{"list_milestones", "project_id", nil},
+		{"list_epics", "project_id", nil},
+		{"list_document_folders", "project_id", nil},
+		{"update_project", "id", map[string]any{"name": "Changed"}},
+		{"create_project", "team_id", map[string]any{"name": "Nope"}},
+		{"save_dashboard_project", "project_id", nil},
+		{"create_document_folder", "project_id", map[string]any{"name": "Nope"}},
+		{"create_review_request", "document_id", map[string]any{"region_start": 0, "region_end": 1, "body": "x",
+			"reviewer_ids": []string{f.sarah.AccountID}}},
+	} {
+		for _, id := range append([]string{""}, malformed...) {
+			refused(c.tool, c.arg, with(c.rest, c.arg, id))
+		}
+	}
+	refused("create_review_request", "reviewer_ids", map[string]any{"document_id": doc.ID, "region_start": 0, "region_end": 1,
+		"body": "x", "reviewer_ids": []string{""}})
+	if text, isErr := mcpCall(t, cs, "add_comment", map[string]any{"ticket_id": "", "body": "x"}); !isErr || errorCode(t, text) != "unprocessable_entity" {
+		t.Errorf("add_comment on nothing: %s (isError %v), want unprocessable_entity", text, isErr)
+	}
+
+	// Ids that may be left out, where empty is the same as leaving it out.
+	create := map[string]any{"project_id": f.project.ID, "title": "Nope"}
+	update := map[string]any{"id": tk.ID, "title": "Changed"}
+	move := map[string]any{"id": tk.ID, "status": "Done"}
+	for _, id := range malformed {
+		for _, arg := range []string{"status_id", "assignee_id", "epic_id"} {
+			refused("create_ticket", arg, with(create, arg, id))
+		}
+		for _, arg := range []string{"assignee_id", "epic_id"} {
+			refused("update_ticket", arg, with(update, arg, id))
+		}
+		refused("move_ticket", "status_id", map[string]any{"id": tk.ID, "status_id": id})
+		refused("move_ticket", "before_id", with(move, "before_id", id))
+		refused("move_ticket", "after_id", with(move, "after_id", id))
+		refused("add_comment", "ticket_id", map[string]any{"ticket_id": id, "body": "x"})
+		refused("add_comment", "document_id", map[string]any{"document_id": id, "body": "x"})
+		refused("save_document", "id", map[string]any{"id": id, "title": "Changed"})
+		refused("save_document", "folder_id", map[string]any{"id": doc.ID, "folder_id": id})
+		for _, arg := range []string{"project_id", "team_id"} {
+			refused("save_document", arg, map[string]any{"title": "Nope", arg: id})
+		}
+		refused("save_document", "folder_id", map[string]any{"title": "Nope", "project_id": f.project.ID, "folder_id": id})
+	}
+
+	// Still the words the tools take in place of an id.
+	var after ticketBody
+	mcpOK(t, cs, "update_ticket", map[string]any{"id": strings.ToUpper(tk.ID), "assignee_id": "me", "epic_id": "none"}, &after)
+	if after.Title != "Untouched" || after.AssigneeID == nil || *after.AssigneeID != f.will.AccountID {
+		t.Errorf("after the refusals update_ticket = %+v, want the title kept and will assigned", after)
+	}
+	mcpOK(t, cs, "update_ticket", map[string]any{"id": tk.ID, "assignee_id": "none"}, &after)
+	if after.AssigneeID != nil {
+		t.Errorf("assignee_id none left %v", *after.AssigneeID)
+	}
+}

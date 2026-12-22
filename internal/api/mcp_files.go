@@ -197,7 +197,10 @@ func registerMCPFiles(s *mcp.Server, perms map[string]auth.Permission, d *mcpDep
 		"Creates a folder for a project's documents and returns it: {id, project_id, parent_id, name}. Give parent_id to make it inside "+
 			"another folder of the project. File a document in it with save_document's folder_id. Open browsers show it live.",
 		auth.TicketWrite, true, func(ctx context.Context, me auth.Identity, in createFolderArgs) (any, error) {
-			if err := checkIDs("project_id", in.ProjectID, "parent_id", in.ParentID); err != nil {
+			if err := requireIDs("project_id", in.ProjectID); err != nil {
+				return nil, err
+			}
+			if err := checkIDs("parent_id", in.ParentID); err != nil {
 				return nil, err
 			}
 
@@ -265,11 +268,14 @@ func registerMCPFiles(s *mcp.Server, perms map[string]auth.Permission, d *mcpDep
 			"when it appears more than once), or with region_start and region_end. The reviewers (account ids from list_members) see it under "+
 			"Needs my review. Send idempotency_key to make a retry safe. Open browsers show it live.",
 		auth.TicketWrite, true, func(ctx context.Context, me auth.Identity, in createReviewArgs) (any, error) {
-			if err := checkIDs("document_id", in.DocumentID, "field_id", in.FieldID); err != nil {
+			if err := requireIDs("document_id", in.DocumentID); err != nil {
+				return nil, err
+			}
+			if err := checkIDs("field_id", in.FieldID); err != nil {
 				return nil, err
 			}
 			for _, id := range in.ReviewerIDs {
-				if err := checkIDs("reviewer_ids", resolveMe(me, id)); err != nil {
+				if err := requireIDs("reviewer_ids", resolveMe(me, id)); err != nil {
 					return nil, err
 				}
 			}

@@ -163,7 +163,9 @@ the same `code`, `detail` and `status`, and for a 409 the `current` copy, as the
 would. Located `errors` entries keep `message` and `location` but never `value`. The codes are
 this table's; a tool the token's scopes do not cover is `insufficient_scope`, and `detail`
 names the scope. Locations that start `arguments.` name a tool argument rather than a body
-member. See [ADR 0008](adr/0008-mcp-endpoint.md).
+member. An id argument that is not a UUID (a ticket identifier like `BEA-1`, or empty where the
+tool needs one) is a 422 with the derived code `unprocessable_entity` at `arguments.<name>`
+(LBE-56). See [ADR 0008](adr/0008-mcp-endpoint.md).
 
 ## Conflicts carry the other side
 
