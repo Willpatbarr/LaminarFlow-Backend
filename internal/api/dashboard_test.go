@@ -1,12 +1,14 @@
 package api
 
 import (
+	"encoding/json"
 	"maps"
 	"net/http"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/realtime"
 )
@@ -327,6 +329,77 @@ func TestAnAgentIsToldWhatItGotWrong(t *testing.T) {
 	text, isErr := mcpCall(t, f.agent(t, "ticket:read"), "undo_dashboard", nil)
 	if !isErr || errorCode(t, text) != CodeInsufficientScope {
 		t.Errorf("read-only undo: %s", text)
+	}
+}
+
+// The app adds a project between save_dashboard_project reading the dashboard and changing it.
+func TestAnAgentAddsAProjectTheAppIsAdding(t *testing.T) {
+	for name, tc := range map[string]struct {
+		args           map[string]any
+		version, place int
+		color, icon    string
+	}{
+		"nothing else asked for": {map[string]any{}, 2, 2, "blue", "leaf.fill"},
+		"a colour and a place":   {map[string]any{"color": "rust", "position": 1}, 3, 1, "rust", "leaf.fill"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFeed(t)
+			cs := f.agent(t, "ticket:read", "ticket:write")
+			first := createProject(t, f.mux, f.willC, f.project.TeamID, "First")
+			f.changed(t, f.willC, map[string]any{"do": "add_project", "project_id": first.ID})
+
+			// Holding the dashboard's lock lines both changes up behind it, the app's in front.
+			ctx := testCtx(t)
+			tx, err := f.pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = tx.Rollback(ctx) }()
+			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('dashboard:' || lower($1), 0))`, f.will.AccountID); err != nil {
+				t.Fatal(err)
+			}
+			waiting := func(want int) {
+				t.Helper()
+
+				for n := 0; n < want; time.Sleep(5 * time.Millisecond) {
+					if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+						AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`).Scan(&n); err != nil {
+						t.Fatalf("waiting for %d changes to queue: %v", want, err)
+					}
+				}
+			}
+
+			var (
+				wg    sync.WaitGroup
+				text  string
+				isErr bool
+			)
+			wg.Go(func() {
+				f.changed(t, f.willC, map[string]any{"do": "add_project", "project_id": f.project.ID, "hue": "blue", "symbol": "leaf.fill"})
+			})
+			waiting(1)
+			tc.args["project_id"] = f.project.ID
+			wg.Go(func() { text, isErr = mcpCall(t, cs, "save_dashboard_project", tc.args) })
+			waiting(2)
+			if err := tx.Rollback(ctx); err != nil {
+				t.Fatal(err)
+			}
+			wg.Wait()
+
+			var got boxAnswer
+			if isErr {
+				t.Fatalf("save_dashboard_project: %s, want the box the app added", text)
+			}
+			if err := json.Unmarshal([]byte(text), &got); err != nil {
+				t.Fatalf("%q: %v", text, err)
+			}
+			if p := got.Project; got.Version != tc.version || p.ProjectID != f.project.ID || p.Position != tc.place || p.Color != tc.color || p.Icon != tc.icon {
+				t.Errorf("got %+v, want version %d with a %s box at %d", got, tc.version, tc.color, tc.place)
+			}
+			if d := f.dashboard(t, f.willC); d.Version != tc.version || len(d.Projects) != 2 {
+				t.Errorf("dashboard = %+v, want both projects once at version %d", d, tc.version)
+			}
+		})
 	}
 }
 
