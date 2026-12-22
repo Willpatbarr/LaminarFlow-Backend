@@ -41,7 +41,9 @@ import (
 //
 // What must not go with it is the caller's to save in before: the documents, which the
 // schema would leave filed nowhere and out of search, and the names of uploaded files,
-// which nothing else remembers once their rows are gone.
+// which nothing else remembers once their rows are gone. Its box on
+// people's dashboards has no foreign key to go by, so the caller takes that off there too
+// (LBE-72).
 func (s *Service) Delete(ctx context.Context, accountID, id string, before ...func(ctx context.Context, tx pgx.Tx, p Project) error) (Project, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {

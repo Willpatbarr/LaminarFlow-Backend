@@ -187,7 +187,8 @@ version: upsert on the id and re-list on doubt. The MCP tools `create_team` and 
 epics, sprints, milestones, boards, folders and saved views (LFS-86: every view whose `project_id` is
 the project, anyone's) went with it and are **not** announced one by one: drop them, or list again.
 Saved views have no events of their own, so this frame is the only word a client gets that they are gone. Its documents moved to the team and are announced first, as
-`document.updated`. Needs `project:read`.
+`document.updated`. Its box is taken off every dashboard that had one, and each owner gets a
+`dashboard.updated` after this frame. Needs `project:read`.
 
 ## Board events (LAM-85)
 
@@ -335,7 +336,8 @@ column, each publish theirs too. On doubt, re-list.
 dashboard is its owner's alone, so only connections signed in as that account receive it, on
 every device (`Hub.PublishTo`). Apply it when
 its version is newer than your copy. The MCP dashboard tools announce the same frame, which is how a
-change an agent makes shows up in the open app. A change that leaves the dashboard as it was is not
+change an agent makes shows up in the open app. Deleting a project announces it to every account that
+had the project on its dashboard, with the deleter as `actor_id`. A change that leaves the dashboard as it was is not
 announced. Needs `ticket:read`.
 
 ## Team joined (ADR 0009)

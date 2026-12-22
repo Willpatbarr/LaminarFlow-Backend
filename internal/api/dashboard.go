@@ -109,8 +109,9 @@ func dashboardError(err error) error {
 
 // publishDashboard announces a changed dashboard to its owner's own connections: the other
 // devices, and the app when it was an agent that made the change. After the commit,
-// best-effort, as every publish is.
-func (f ticketFeed) publishDashboard(ctx context.Context, accounts *account.Service, accountID string, d dashboard.Dashboard) {
+// best-effort, as every publish is. actorID is not the owner when someone deleted a project
+// that was on it.
+func (f ticketFeed) publishDashboard(ctx context.Context, accounts *account.Service, actorID, accountID string, d dashboard.Dashboard) {
 	if f.hub == nil || accounts == nil {
 		return
 	}
@@ -128,7 +129,7 @@ func (f ticketFeed) publishDashboard(ctx context.Context, accounts *account.Serv
 	f.hub.PublishTo(profile.WorkspaceID, accountID, realtime.Event{
 		Type:      realtime.DashboardUpdated,
 		Version:   d.Version,
-		ActorID:   accountID,
+		ActorID:   actorID,
 		At:        d.UpdatedAt.UTC(),
 		Dashboard: asDashboardBody(d),
 	})
@@ -198,7 +199,7 @@ func registerDashboard(api huma.API, d *mcpDeps) {
 		}
 		slices.Sort(skipped)
 		if res.Changed {
-			d.feed.publishDashboard(ctx, d.accounts, me.AccountID, res.Dashboard)
+			d.feed.publishDashboard(ctx, d.accounts, me.AccountID, me.AccountID, res.Dashboard)
 		}
 
 		out := &changeDashboardOutput{}

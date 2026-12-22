@@ -195,8 +195,8 @@ func registerMCPDashboard(s *mcp.Server, perms map[string]auth.Permission, d *mc
 	addMCPTool(s, perms, "get_dashboard",
 		"Reads the person's dashboard as they see it: {version, projects}. Each project is one box {project_id, project, position, color, icon, "+
 			"free_cells, pieces}, and each piece is {id, kind, position} plus what it shows. count: how many tickets are in a status. list: that status's "+
-			"first tickets. milestone and progress: how much of a milestone is done. pin: one thing a click away. `missing` marks a project, status, milestone "+
-			"or pin that no longer exists. A box has 8 cells: count and pin take 1, milestone and progress 2, list 4.",
+			"first tickets. milestone and progress: how much of a milestone is done. pin: one thing a click away. `missing` marks a status, milestone "+
+			"or pin that no longer exists, or a project the person can no longer open. A box has 8 cells: count and pin take 1, milestone and progress 2, list 4.",
 		auth.TicketRead, false, func(ctx context.Context, me auth.Identity, _ struct{}) (any, error) {
 			dash, err := d.dashboards.Get(ctx, me.AccountID)
 			if err != nil {
@@ -287,14 +287,14 @@ func registerMCPDashboard(s *mcp.Server, perms map[string]auth.Permission, d *mc
 	addMCPTool(s, perms, "undo_dashboard",
 		"Puts the person's dashboard back to an earlier version, as a new version, and returns it as get_dashboard does. Without to_version that is the "+
 			"one before the latest change, whoever made it. To undo several changes of your own at once, send the version the dashboard had before the "+
-			"first of them. The last 50 versions are kept.",
+			"first of them. The last 50 versions are kept. The box of a project deleted since does not come back.",
 		auth.TicketWrite, true, func(ctx context.Context, me auth.Identity, in undoArgs) (any, error) {
 			res, err := d.dashboards.Undo(ctx, me.AccountID, in.ToVersion)
 			if err != nil {
 				return nil, dashboardError(err)
 			}
 			if res.Changed {
-				d.feed.publishDashboard(ctx, d.accounts, me.AccountID, res.Dashboard)
+				d.feed.publishDashboard(ctx, d.accounts, me.AccountID, me.AccountID, res.Dashboard)
 			}
 
 			return d.boardView(ctx, me, res.Dashboard)
@@ -363,7 +363,7 @@ func (d *mcpDeps) change(ctx context.Context, me auth.Identity, projectID string
 		return nil, dashboardError(err)
 	}
 	if res.Changed {
-		d.feed.publishDashboard(ctx, d.accounts, me.AccountID, res.Dashboard)
+		d.feed.publishDashboard(ctx, d.accounts, me.AccountID, me.AccountID, res.Dashboard)
 	}
 
 	out := map[string]any{"version": res.Dashboard.Version}

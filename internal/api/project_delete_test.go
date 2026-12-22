@@ -1,10 +1,16 @@
 package api
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
 	"testing"
+	"time"
 
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/project"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/realtime"
+
+	"github.com/coder/websocket"
 )
 
 func TestDeletingAProjectTakesItsTicketsAndKeepsItsDocuments(t *testing.T) {
@@ -146,4 +152,86 @@ func TestDeletingAProjectDeletesItsSavedViews(t *testing.T) {
 		t.Errorf("event = %+v, want project.deleted", ev)
 	}
 	quiet(t, ws)
+}
+
+// LBE-72: a deleted project's box goes from every dashboard that has one, and each owner is
+// told. Undo does not bring it back, as there is nothing left for it to show.
+func TestDeletingAProjectTakesItsBoxOffEveryDashboard(t *testing.T) {
+	f := newFeed(t)
+	other := createProject(t, f.mux, f.willC, f.project.TeamID, "Other")
+	tk := f.ticketWith(t, "Pinned", "")
+
+	pin := map[string]any{"id": pieceOne, "kind": "pin", "pin": map[string]any{"type": "ticket", "id": tk.ID}}
+	count := map[string]any{"id": pieceTwo, "kind": "count"}
+	for _, cookie := range []string{f.willC, f.sarahC} {
+		if d, skipped := f.changed(t, cookie,
+			map[string]any{"do": "add_project", "project_id": f.project.ID, "pieces": []any{pin}},
+			map[string]any{"do": "add_project", "project_id": other.ID, "pieces": []any{count}}); len(skipped) != 0 || len(d.Projects) != 2 {
+			t.Fatalf("set up = %+v, skipped %v", d, skipped)
+		}
+	}
+
+	owners := []struct {
+		name, cookie string
+		ws           *websocket.Conn
+	}{
+		{"will", f.willC, f.open(t, f.cookie(f.willC))},
+		{"sarah", f.sarahC, f.open(t, f.cookie(f.sarahC))},
+	}
+	if rec := call(t, f.mux, http.MethodDelete, V1+"/projects/"+f.project.ID, nil, f.willC); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete: %d - %.300s", rec.Code, rec.Body)
+	}
+
+	for _, o := range owners {
+		d := f.dashboard(t, o.cookie)
+		if d.Version != 2 || len(d.Projects) != 1 || d.Projects[0].ProjectID != other.ID || len(d.Projects[0].Pieces) != 1 {
+			t.Errorf("%s's dashboard = %+v, want the other project's box alone at version 2", o.name, d)
+		}
+
+		if ev := readEvent(t, o.ws); ev.Type != realtime.ProjectDeleted {
+			t.Errorf("%s's first event = %s, want project.deleted", o.name, ev.Type)
+		}
+		ctx, cancel := context.WithTimeout(testCtx(t), 2*time.Second)
+		_, data, err := o.ws.Read(ctx)
+		cancel()
+		if err != nil {
+			t.Errorf("%s was not told of the changed dashboard: %v", o.name, err)
+
+			continue
+		}
+		var ev eventWire
+		if err := json.Unmarshal(data, &ev); err != nil {
+			t.Fatalf("event %s: %v", data, err)
+		}
+		boxes, _ := ev.Dashboard["projects"].([]any)
+		if ev.Type != realtime.DashboardUpdated || ev.Version != 2 || ev.ActorID != f.will.AccountID || len(boxes) != 1 {
+			t.Errorf("%s's second event = %s, want dashboard.updated by will at version 2 with one box", o.name, data)
+		}
+		quiet(t, o.ws)
+	}
+
+	var got boardView
+	mcpOK(t, f.agent(t, "ticket:read", "ticket:write"), "undo_dashboard", map[string]any{"to_version": 1}, &got)
+	if len(got.Projects) != 1 || got.Projects[0].ProjectID != other.ID {
+		t.Errorf("undo to before the delete = %+v, want no box for the deleted project", got)
+	}
+}
+
+// A box stored for a project that is gone, from before deletes took them off or from an add
+// that crossed with the delete, is not shown.
+func TestADashboardLeavesOutTheBoxOfAProjectThatIsGone(t *testing.T) {
+	f := newFeed(t)
+	other := createProject(t, f.mux, f.willC, f.project.TeamID, "Other")
+	f.changed(t, f.willC,
+		map[string]any{"do": "add_project", "project_id": f.project.ID},
+		map[string]any{"do": "add_project", "project_id": other.ID})
+
+	// The service alone, without what the endpoint does to the dashboards.
+	if _, err := project.NewService(f.pool).Delete(testCtx(t), f.will.AccountID, f.project.ID); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+
+	if d := f.dashboard(t, f.willC); len(d.Projects) != 1 || d.Projects[0].ProjectID != other.ID {
+		t.Errorf("dashboard = %+v, want the other project's box alone", d)
+	}
 }
