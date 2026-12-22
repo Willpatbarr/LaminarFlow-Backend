@@ -262,7 +262,7 @@ type updateDocumentInput struct {
 
 type listDocumentsInput struct {
 	Body struct {
-		Limit        int     `json:"limit,omitempty" minimum:"1" maximum:"200" doc:"Rows per page. Omitted means 50. Over the maximum is rejected, not clamped."`
+		Limit        int     `json:"limit,omitempty" minimum:"0" maximum:"200" doc:"Rows per page. Omitted or 0 means 50. Over the maximum is rejected, not clamped."`
 		Cursor       string  `json:"cursor,omitempty" doc:"next_cursor from the previous page. Opaque - do not construct or parse it."`
 		ProjectID    *string `json:"project_id,omitempty" format:"uuid" nullable:"true" doc:"Only documents filed under this project."`
 		TeamID       *string `json:"team_id,omitempty" format:"uuid" nullable:"true" doc:"Only documents filed under this team."`
@@ -627,7 +627,8 @@ func registerDocuments(api huma.API, svc *document.Service, tickets *ticket.Serv
 			"Filters are the optional members `project_id`, `team_id`, `type` and `aspect_type_id`, all of which must match. " +
 			"Live documents only unless `archived` is true, which lists archived ones only.\n\n" +
 			"Pagination is keyset: pass the previous page's `next_cursor` back as `cursor`. A cursor is only valid for the filters it was minted under; changing one restarts from the first page.",
-		Metadata: needs(auth.TicketRead),
+		Metadata:    needs(auth.TicketRead),
+		Middlewares: huma.Middlewares{listFaults},
 	}, func(ctx context.Context, in *listDocumentsInput) (*listOutput[documentBody], error) {
 		me, _ := auth.FromContext(ctx)
 

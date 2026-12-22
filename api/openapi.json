@@ -2645,10 +2645,10 @@
             "type": "string"
           },
           "limit": {
-            "description": "Rows per page. Omitted means 50. Over the maximum is rejected, not clamped.",
+            "description": "Rows per page. Omitted or 0 means 50. Over the maximum is rejected, not clamped.",
             "format": "int64",
             "maximum": 200,
-            "minimum": 1,
+            "minimum": 0,
             "type": "integer"
           },
           "project_id": {
@@ -3412,10 +3412,10 @@
             "description": "Conditions and nested groups. Omitted means every row the caller may see."
           },
           "limit": {
-            "description": "Rows per page. Omitted means 50. Over the maximum is rejected, not clamped.",
+            "description": "Rows per page. Omitted or 0 means 50. Over the maximum is rejected, not clamped.",
             "format": "int64",
             "maximum": 200,
-            "minimum": 1,
+            "minimum": 0,
             "type": "integer"
           },
           "sort": {
@@ -3448,10 +3448,10 @@
             "type": "string"
           },
           "limit": {
-            "description": "Rows per page. Omitted means 50. Over the maximum is rejected, not clamped.",
+            "description": "Rows per page. Omitted or 0 means 50. Over the maximum is rejected, not clamped.",
             "format": "int64",
             "maximum": 200,
-            "minimum": 1,
+            "minimum": 0,
             "type": "integer"
           },
           "project_id": {
