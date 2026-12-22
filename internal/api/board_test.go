@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"math"
 	"net/http"
 	"slices"
 	"sync"
@@ -645,13 +646,70 @@ func TestAMoveTakesAnExplicitPositionAndRefusesAmbiguity(t *testing.T) {
 	if code != http.StatusUnprocessableEntity {
 		t.Errorf("two placements: status %d - %s, want 422", code, body)
 	}
-	code, _ = f.move(t, a.ID, map[string]any{"status_id": todo, "position": -1})
-	if code != http.StatusUnprocessableEntity {
-		t.Errorf("negative position: status %d, want 422", code)
-	}
 	code, _ = f.move(t, a.ID, map[string]any{"position": 3})
 	if code != http.StatusUnprocessableEntity {
 		t.Errorf("no status: status %d, want 422", code)
+	}
+}
+
+// LBE-68. Drops to the top go below 0, 1024 at a time, and the endpoint refused to be sent
+// the very position it had just answered with.
+func TestAMoveTakesBackThePositionADropToTheTopProduced(t *testing.T) {
+	f := newFeed(t)
+	todo := f.team(t).Statuses[0].ID
+	a := f.withStatus(t, "A", todo)
+	b := f.withStatus(t, "B", todo)
+	c := f.withStatus(t, "C", todo)
+
+	position := func(id string, move map[string]any) int {
+		t.Helper()
+		move["status_id"] = todo
+		code, body := f.move(t, id, move)
+		var out struct {
+			Position int `json:"position"`
+		}
+		_ = json.Unmarshal(body, &out)
+		if code != http.StatusOK {
+			t.Fatalf("move %v: status %d - %s", move, code, body)
+		}
+
+		return out.Position
+	}
+
+	position(c.ID, map[string]any{"before_id": a.ID})
+	top := position(b.ID, map[string]any{"before_id": c.ID})
+	if top >= 0 {
+		t.Fatalf("top position %d, want it below 0: the test did not reach the case", top)
+	}
+
+	position(b.ID, map[string]any{})
+	if got := position(b.ID, map[string]any{"position": top}); got != top {
+		t.Errorf("position %d, want %d as sent", got, top)
+	}
+	if got := f.column(t, todo); !slices.Equal(got, []string{"B", "C", "A"}) {
+		t.Errorf("column %v, want B back on top", got)
+	}
+}
+
+// LBE-68. The lowest position the column can store is accepted, one lower is a 422, and a
+// drop above a card already there renumbers, having no lower number to take.
+func TestADropAboveTheLowestPositionRenumbers(t *testing.T) {
+	f := newFeed(t)
+	todo := f.team(t).Statuses[0].ID
+	a := f.withStatus(t, "A", todo)
+	b := f.withStatus(t, "B", todo)
+
+	code, body := f.move(t, a.ID, map[string]any{"status_id": todo, "position": math.MinInt32 - 1})
+	wantProblem(t, code, body, 422, "unprocessable_entity", "body.position")
+
+	if code, body := f.move(t, a.ID, map[string]any{"status_id": todo, "position": math.MinInt32}); code != http.StatusOK {
+		t.Fatalf("lowest position: status %d - %s", code, body)
+	}
+	if code, body := f.move(t, b.ID, map[string]any{"status_id": todo, "before_id": a.ID}); code != http.StatusOK {
+		t.Fatalf("drop above it: status %d - %s", code, body)
+	}
+	if got := f.column(t, todo); !slices.Equal(got, []string{"B", "A"}) {
+		t.Errorf("column %v, want B on top", got)
 	}
 }
 

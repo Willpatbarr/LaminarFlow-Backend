@@ -3757,9 +3757,9 @@
             "type": "string"
           },
           "position": {
-            "description": "Written as given. Prefer before_id or after_id, which pick a position between neighbours.",
+            "description": "Written as given. Any position read from a ticket can be sent back, a negative one too. Prefer before_id or after_id, which pick a position between neighbours.",
             "format": "int64",
-            "minimum": 0,
+            "minimum": -2147483648,
             "type": "integer"
           },
           "status_id": {
@@ -5059,7 +5059,7 @@
             ]
           },
           "position": {
-            "description": "Order within a board column: sort by position, then id. A hint, not a slot - duplicates are legal. Written by POST /tickets/{id}/move; a new ticket goes to the end of its project.",
+            "description": "Order within a board column: sort by position, then id. A hint, not a slot - duplicates are legal, and a drop to the top can make it negative. Written by POST /tickets/{id}/move; a new ticket goes to the end of its project.",
             "format": "int64",
             "type": "integer"
           },
@@ -5300,7 +5300,7 @@
             ]
           },
           "position": {
-            "description": "Order within a board column: sort by position, then id. A hint, not a slot - duplicates are legal. Written by POST /tickets/{id}/move; a new ticket goes to the end of its project.",
+            "description": "Order within a board column: sort by position, then id. A hint, not a slot - duplicates are legal, and a drop to the top can make it negative. Written by POST /tickets/{id}/move; a new ticket goes to the end of its project.",
             "format": "int64",
             "type": "integer"
           },
