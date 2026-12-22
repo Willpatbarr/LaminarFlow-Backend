@@ -45,7 +45,7 @@ type ListParams struct {
 ┏━ Page ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ┃  one page, and how to ask for the next
 ┣━ attributes ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-┃      Projects      []Project   without boards, as Get
+┃      Projects      []Project   with their boards, as Get
 ┃      NextCursor    string      "" on the last page
 ┃      HasMore       bool
 ┣━ created by ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -76,8 +76,8 @@ type Page struct {
 // the filter is consulted, so a filter naming another team's id finds nothing. Fields
 // has no membership field, so no body can widen the scope (conventions §5).
 //
-// Boards are not loaded, as on Get: a list is for choosing a project, and a board per
-// row is a query per row for something the chooser does not show.
+// Each project carries its board, as on Get; the page's boards are one more query, not one
+// per row.
 func (s *Service) List(ctx context.Context, accountID string, p ListParams) (Page, error) {
 	// $1 is the caller. Everything the body contributes is numbered after it.
 	plan, err := Fields.Plan(filter.Request(p), Tiebreak, DefaultSort, 2)
@@ -133,6 +133,15 @@ func (s *Service) List(ctx context.Context, accountID string, p ListParams) (Pag
 	}
 	if err := rows.Err(); err != nil {
 		return Page{}, fmt.Errorf("project: list rows: %w", err)
+	}
+	rows.Close()
+
+	listed := make([]*Project, len(page.Projects))
+	for i := range page.Projects {
+		listed[i] = &page.Projects[i]
+	}
+	if err := attachBoards(ctx, s.pool, listed); err != nil {
+		return Page{}, err
 	}
 
 	if page.HasMore {

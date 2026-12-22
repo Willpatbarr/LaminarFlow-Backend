@@ -61,14 +61,14 @@ const defaultGroupBy = "status"
 
 /*
 ┏━ Column ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-┃  one seeded board column, and the status it shows
+┃  one column of the project's board, and the status it shows
 ┣━ attributes ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ┃      ID          string
 ┃      Name        string
 ┃      Position    int
-┃      StatusID    string
+┃      StatusID    string      the first when it holds several, "" when none
 ┣━ created by ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-┃      Create                 one per team status
+┃      Create · attachBoards
 */
 
 type Column struct {
@@ -80,16 +80,16 @@ type Column struct {
 
 /*
 ┏━ Project ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-┃  a project, and the board its creation seeded
+┃  a project, and its board
 ┣━ attributes ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ┃      ID          string
 ┃      TeamID      string
 ┃      Name        string
 ┃      Key         string      the letters of its ticket ids; "" only for a row written around Create
 ┃      BoardID     string      empty when bare
-┃      Columns     []Column    one per team status
+┃      Columns     []Column    the board's, in its order
 ┣━ created by ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-┃      Create · Get
+┃      Create · Get · List · Update · Delete
 */
 
 type Project struct {
@@ -239,7 +239,7 @@ func (s *Service) Create(ctx context.Context, accountID string, p CreateParams) 
 │      accountID    string
 │      id           string
 ├─ out ───────────────────────────────────────────
-│      Project                   without its board
+│      Project                   with its board
 │      error                     ErrNotFound
 */
 
@@ -261,7 +261,73 @@ func (s *Service) Get(ctx context.Context, accountID, id string) (Project, error
 		return Project{}, fmt.Errorf("project: get: %w", err)
 	}
 
+	if err := attachBoards(ctx, s.pool, []*Project{&pr}); err != nil {
+		return Project{}, err
+	}
+
 	return pr, nil
+}
+
+type querier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+// attachBoards fills BoardID and Columns on every project, in one statement however many
+// there are. Without them a client takes the project for a bare one (LBE-61).
+//
+// Nothing marks the seeded board (0025), so a project's board is its oldest: the seeded
+// one while it exists, and the next after that. A project with no board is left as it is.
+func attachBoards(ctx context.Context, q querier, projects []*Project) error {
+	if len(projects) == 0 {
+		return nil
+	}
+
+	ids := make([]string, len(projects))
+	byID := make(map[string]*Project, len(projects))
+	for i, pr := range projects {
+		ids[i] = pr.ID
+		byID[pr.ID] = pr
+	}
+
+	rows, err := q.Query(ctx,
+		`SELECT b.project_id::text, b.id::text, c.id::text, c.name, c.position,
+		        coalesce((SELECT s.id::text
+		                    FROM board_column_status bcs
+		                    JOIN status s ON s.id = bcs.status_id
+		                   WHERE bcs.board_column_id = c.id
+		                   ORDER BY s.position, s.id LIMIT 1), '')
+		   FROM (SELECT DISTINCT ON (project_id) id, project_id
+		           FROM board WHERE project_id = ANY($1::uuid[])
+		          ORDER BY project_id, created_at, id) b
+		   LEFT JOIN board_column c ON c.board_id = b.id
+		  ORDER BY b.id, c.position, c.id`, ids)
+	if err != nil {
+		return fmt.Errorf("project: boards: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var (
+			projectID, boardID, statusID string
+			columnID, name               *string
+			position                     *int
+		)
+		if err := rows.Scan(&projectID, &boardID, &columnID, &name, &position, &statusID); err != nil {
+			return fmt.Errorf("project: boards scan: %w", err)
+		}
+
+		pr := byID[projectID]
+		pr.BoardID = boardID
+		// A board with no columns is still a row here, with nothing in the column's place.
+		if columnID != nil {
+			pr.Columns = append(pr.Columns, Column{ID: *columnID, Name: *name, Position: *position, StatusID: statusID})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("project: boards rows: %w", err)
+	}
+
+	return nil
 }
 
 // UpdateParams is what a project write may change. Name is always written; Key is left
@@ -281,7 +347,7 @@ type UpdateParams struct {
 │      id           string
 │      p            UpdateParams    Key nil = leave the key alone
 ├─ out ───────────────────────────────────────────
-│      Project                   as written, without its board
+│      Project                   as written, with its board
 │      error                     ErrNotFound · *textlimit.FieldError
 │                                ErrKeyInvalid · ErrKeyTaken
 ├─ example ───────────────────────────────────────
