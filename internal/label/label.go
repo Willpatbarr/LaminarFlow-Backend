@@ -125,7 +125,7 @@ func writeError(err error) error {
 
 // Create inserts a label into a team the caller can reach.
 func (s *Service) Create(ctx context.Context, accountID, teamID, name, color string) (Label, error) {
-	if err := textlimit.Required("name", name, MaxNameLength); err != nil {
+	if err := textlimit.Line("name", name, MaxNameLength); err != nil {
 		return Label{}, err
 	}
 	if err := textlimit.Required("color", color, MaxColorLength); err != nil {
@@ -216,7 +216,7 @@ func (s *Service) Get(ctx context.Context, accountID, id string) (Label, error) 
 // Update applies a patch; a nil member keeps its value.
 func (s *Service) Update(ctx context.Context, accountID, id string, p Patch) (Label, error) {
 	if p.Name != nil {
-		if err := textlimit.Required("name", *p.Name, MaxNameLength); err != nil {
+		if err := textlimit.Line("name", *p.Name, MaxNameLength); err != nil {
 			return Label{}, err
 		}
 	}

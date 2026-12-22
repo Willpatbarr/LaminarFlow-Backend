@@ -52,7 +52,7 @@ type createLabelInput struct {
 	KeyedInput
 	Body struct {
 		TeamID string `json:"team_id" required:"true" format:"uuid"`
-		Name   string `json:"name" required:"true" minLength:"1" maxLength:"100" doc:"1 to 100 characters (not bytes), and not only whitespace. Unique within the team, or 409 label_name_taken."`
+		Name   string `json:"name" required:"true" minLength:"1" maxLength:"100" doc:"1 to 100 characters (not bytes), on one line: no line breaks or control characters, and not only whitespace or invisible characters. Unique within the team, or 409 label_name_taken."`
 		Color  string `json:"color" required:"true" minLength:"1" maxLength:"32" doc:"A hue name: slate, blue, teal, green, amber, clay, rust or violet. A #rrggbb hex is accepted and stored as the nearest hue name; anything else is a 422 at body.color."`
 	}
 }

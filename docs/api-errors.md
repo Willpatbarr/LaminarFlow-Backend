@@ -212,10 +212,10 @@ as two.
 
 | Field | Rule |
 | --- | --- |
-| `ticket.title` (create and update) | 1 to 200, and not only whitespace |
+| `ticket.title` (create and update) | 1 to 200, [one visible line](#one-visible-line-lbe-75) |
 | `ticket.description` (create and update) | up to 50,000; empty is fine |
-| `team.name`, `project.name` (create) | 1 to 100, and not only whitespace |
-| `document.title` (create and update) | up to 200; empty is fine (an untitled document) |
+| `team.name`, `project.name`, `label.name`, `status.name`, `document_folder.name` (create and update) | 1 to 100, one visible line |
+| `document.title` (create and update) | up to 200, one visible line; empty is fine (an untitled document) |
 | `search.q` (`POST /search/list`) | 1 to 200, and not only whitespace |
 
 A value outside the rule is a `422` with the derived code `unprocessable_entity` and one
@@ -228,6 +228,17 @@ should read them from; they are `ticket.MaxTitleLength`, `ticket.MaxDescriptionL
 They are enforced by the API and the service, not by a database constraint, so a row stored
 before the limit existed stays readable and the limit meets it on its next write: a ticket
 that already has a 5,000-character title cannot be updated until the title is shortened.
+
+### One visible line (LBE-75)
+
+The titles and names in the table are one line. A line break (including U+0085, U+2028 and
+U+2029) or any other control character, a tab included, is refused with the message "must be
+one line, without line breaks or control characters". Text with nothing visible, which is
+whitespace, zero-width and other invisible characters in any mix, is refused with "must not be
+blank". Both are the `422` above, at the same `location`. Nothing is stripped, and an invisible
+character next to a visible one is fine: emoji and several scripts need them. A description or
+a body keeps its line breaks. A row stored before the rule stays readable, and the rule meets
+it on its next write, as with the limits.
 
 ### Null characters (LMRBE-66)
 

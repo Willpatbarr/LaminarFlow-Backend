@@ -226,7 +226,7 @@ func NewService(pool *pgxpool.Pool) *Service {
 // Running once is guaranteed here by construction: this is the only path that creates a
 // team, and it seeds inside the same statement's transaction.
 func (s *Service) Create(ctx context.Context, accountID string, p CreateParams) (Team, error) {
-	if err := textlimit.Required("name", p.Name, MaxNameLength); err != nil {
+	if err := textlimit.Line("name", p.Name, MaxNameLength); err != nil {
 		return Team{}, err
 	}
 
@@ -354,7 +354,7 @@ func (s *Service) Get(ctx context.Context, accountID, id string) (Team, error) {
 // and UNIQUE (workspace_id, name) is surfaced as ErrNameTaken the same way. Renaming a
 // team to the name it already has is a no-op that succeeds.
 func (s *Service) Rename(ctx context.Context, accountID, id, name string) (Team, error) {
-	if err := textlimit.Required("name", name, MaxNameLength); err != nil {
+	if err := textlimit.Line("name", name, MaxNameLength); err != nil {
 		return Team{}, err
 	}
 

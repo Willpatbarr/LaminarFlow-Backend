@@ -106,7 +106,7 @@ type idArgs struct {
 
 type createTicketArgs struct {
 	ProjectID      string   `json:"project_id" jsonschema:"the project to file the ticket in, from list_projects"`
-	Title          string   `json:"title" jsonschema:"1 to 200 characters"`
+	Title          string   `json:"title" jsonschema:"1 to 200 characters, on one line"`
 	Description    string   `json:"description,omitempty" jsonschema:"Markdown, up to 50000 characters"`
 	StatusID       string   `json:"status_id,omitempty" jsonschema:"a status of the project's team, from list_statuses"`
 	AssigneeID     string   `json:"assignee_id,omitempty" jsonschema:"an account id from list_members, or the word me"`
@@ -117,7 +117,7 @@ type createTicketArgs struct {
 
 type updateTicketArgs struct {
 	ID          string    `json:"id" jsonschema:"the ticket id"`
-	Title       *string   `json:"title,omitempty" jsonschema:"new title; omit to keep"`
+	Title       *string   `json:"title,omitempty" jsonschema:"new title, on one line; omit to keep"`
 	Description *string   `json:"description,omitempty" jsonschema:"new Markdown description, replacing the old one; omit to keep"`
 	AssigneeID  *string   `json:"assignee_id,omitempty" jsonschema:"an account id, me, or none to unassign; omit to keep"`
 	EpicID      *string   `json:"epic_id,omitempty" jsonschema:"the parent epic's id, or none to clear; omit to keep"`
@@ -147,7 +147,7 @@ type addCommentArgs struct {
 
 type saveDocumentArgs struct {
 	ID             string            `json:"id,omitempty" jsonschema:"the document to edit; omit to create a new one"`
-	Title          *string           `json:"title,omitempty" jsonschema:"up to 200 characters; omit to keep (an update) or leave untitled (a create)"`
+	Title          *string           `json:"title,omitempty" jsonschema:"up to 200 characters, on one line; omit to keep (an update) or leave untitled (a create)"`
 	Content        *string           `json:"content,omitempty" jsonschema:"the Markdown text of a normal document, replacing it; omit to keep"`
 	Fields         map[string]string `json:"fields,omitempty" jsonschema:"for an aspect document: field id to Markdown value; fields not named are kept"`
 	ProjectID      string            `json:"project_id,omitempty" jsonschema:"create only: file the new document under this project"`
@@ -162,17 +162,17 @@ type teamIDArgs struct {
 }
 
 type createTeamArgs struct {
-	Name string `json:"name" jsonschema:"1 to 100 characters; unique within the workspace"`
+	Name string `json:"name" jsonschema:"1 to 100 characters, on one line; unique within the workspace"`
 }
 
 type createProjectArgs struct {
 	TeamID string `json:"team_id" jsonschema:"the team the project belongs to, from list_teams"`
-	Name   string `json:"name" jsonschema:"1 to 100 characters"`
+	Name   string `json:"name" jsonschema:"1 to 100 characters, on one line"`
 }
 
 type updateProjectArgs struct {
 	ID   string `json:"id" jsonschema:"the project, from list_projects"`
-	Name string `json:"name,omitempty" jsonschema:"1 to 100 characters; omit to keep"`
+	Name string `json:"name,omitempty" jsonschema:"1 to 100 characters, on one line; omit to keep"`
 	Key  string `json:"key,omitempty" jsonschema:"the letters its ticket ids start with, MMA in MMA-12: 3 to 5, no other project's; every ticket id of the project changes with it; omit to keep"`
 }
 

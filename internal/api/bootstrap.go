@@ -63,7 +63,7 @@ type createTeamInput struct {
 	KeyedInput
 	Body struct {
 		WorkspaceID string `json:"workspace_id" required:"true" format:"uuid"`
-		Name        string `json:"name" required:"true" minLength:"1" maxLength:"100" doc:"1 to 100 characters (not bytes), and not only whitespace."`
+		Name        string `json:"name" required:"true" minLength:"1" maxLength:"100" doc:"1 to 100 characters (not bytes), on one line: no line breaks or control characters, and not only whitespace or invisible characters."`
 		Bare        bool   `json:"bare,omitempty" default:"false" doc:"Skip seeding. For an importer restoring a team that already has its own statuses and aspect types. Optional; omitted means false, a fully seeded team."`
 	}
 }
@@ -91,14 +91,14 @@ type projectBody struct {
 type renameTeamInput struct {
 	ID   string `path:"id" format:"uuid"`
 	Body struct {
-		Name string `json:"name" required:"true" minLength:"1" maxLength:"100" doc:"1 to 100 characters (not bytes), and not only whitespace. Unique within the workspace."`
+		Name string `json:"name" required:"true" minLength:"1" maxLength:"100" doc:"1 to 100 characters (not bytes), on one line: no line breaks or control characters, and not only whitespace or invisible characters. Unique within the workspace."`
 	}
 }
 
 type renameProjectInput struct {
 	ID   string `path:"id" format:"uuid"`
 	Body struct {
-		Name string  `json:"name" required:"true" minLength:"1" maxLength:"100" doc:"1 to 100 characters (not bytes), and not only whitespace."`
+		Name string  `json:"name" required:"true" minLength:"1" maxLength:"100" doc:"1 to 100 characters (not bytes), on one line: no line breaks or control characters, and not only whitespace or invisible characters."`
 		Key  *string `json:"key,omitempty" pattern:"^[A-Z]{3,5}$" doc:"A new key: 3 to 5 capital letters, unique within the workspace. Optional; omitted leaves the key as it is. Changing it changes the id of every ticket in the project - MMA-12 becomes MOB-12 - and the numbers stay."`
 	}
 }
@@ -111,7 +111,7 @@ type createProjectInput struct {
 	KeyedInput
 	Body struct {
 		TeamID string `json:"team_id" required:"true" format:"uuid"`
-		Name   string `json:"name" required:"true" minLength:"1" maxLength:"100" doc:"1 to 100 characters (not bytes), and not only whitespace."`
+		Name   string `json:"name" required:"true" minLength:"1" maxLength:"100" doc:"1 to 100 characters (not bytes), on one line: no line breaks or control characters, and not only whitespace or invisible characters."`
 		Bare   bool   `json:"bare,omitempty" default:"false" doc:"Skip the board. A project with no board is legal and renders empty. Optional; omitted means false, a project with its board."`
 		Key    string `json:"key,omitempty" pattern:"^[A-Z]{3,5}$" doc:"The letters of the project's ticket ids: 3 to 5 capital letters, unique within the workspace. Optional; omitted means one is chosen from the name - the initials of three or more words, otherwise the first three letters - with a letter added if that is taken."`
 	}

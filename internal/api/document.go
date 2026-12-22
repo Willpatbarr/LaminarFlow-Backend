@@ -153,7 +153,7 @@ func asDocumentOutput(d document.Document) *documentOutput {
 type createDocumentInput struct {
 	IdempotencyKey string `header:"Idempotency-Key" maxLength:"128" pattern:"^[ -~]+$" example:"2b0a7c9e-5d1f-4c8e-9a53-0f2f8d6b1e47" doc:"Makes the create safe to retry. The same key from the same account returns the document the first call created instead of creating another - the original's current state, with Idempotent-Replayed: true. 1 to 128 printable ASCII characters; a UUID is ideal. Keys are per account and never expire. A replay ignores the body it carries: send a new key for a different document. Omit it for a plain create."`
 	Body           struct {
-		Title        string            `json:"title,omitempty" maxLength:"200" doc:"Up to 200 characters (not bytes). Omit for an untitled document."`
+		Title        string            `json:"title,omitempty" maxLength:"200" doc:"Up to 200 characters (not bytes), on one line: no line breaks or control characters, and not only whitespace or invisible characters. Omit for an untitled document."`
 		Type         string            `json:"type,omitempty" enum:"normal,aspect" default:"normal"`
 		AspectTypeID *string           `json:"aspect_type_id,omitempty" format:"uuid" nullable:"true" doc:"Required when type is aspect, forbidden otherwise (422 at body.aspect_type_id). An aspect type that is absent or another workspace's is a 404 aspect_type_not_found."`
 		TeamID       *string           `json:"team_id,omitempty" format:"uuid" nullable:"true" doc:"File the document under a team. At most one of team_id and project_id; neither is a workspace-level document. Fixed at creation. Not the caller's: 422 team_not_found at body.team_id."`
@@ -251,7 +251,7 @@ type updateDocumentInput struct {
 	ID string `path:"id" format:"uuid"`
 	DocumentPreconditioned
 	Body struct {
-		Title        string            `json:"title" maxLength:"200" doc:"Up to 200 characters (not bytes)."`
+		Title        string            `json:"title" maxLength:"200" doc:"Up to 200 characters (not bytes), on one line: no line breaks or control characters, and not only whitespace or invisible characters. Empty for an untitled document."`
 		Type         string            `json:"type,omitempty" enum:"normal,aspect" default:"normal"`
 		ProjectID    moveProject       `json:"project_id,omitzero"`
 		FolderID     moveFolder        `json:"folder_id,omitzero"`
