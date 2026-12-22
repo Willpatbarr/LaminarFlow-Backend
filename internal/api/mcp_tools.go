@@ -306,6 +306,10 @@ func registerMCPReads(s *mcp.Server, perms map[string]auth.Permission, d *mcpDep
 			"label_ids, version, updated_at, documents}. `documents` lists the documents linked to it as {id, title, type, archived_at}; "+
 			"read one with get_document. Archived tickets are not found.",
 		auth.TicketRead, false, func(ctx context.Context, me auth.Identity, in idArgs) (any, error) {
+			if err := requireIDs("id", in.ID); err != nil {
+				return nil, err
+			}
+
 			t, err := d.tickets.Get(ctx, me.AccountID, in.ID)
 			if err != nil {
 				return nil, ticketError(ctx, d.accounts, err)
@@ -353,6 +357,10 @@ func registerMCPReads(s *mcp.Server, perms map[string]auth.Permission, d *mcpDep
 		"Fetches one document by id: {id, title, type, team_id, project_id, version, body, tickets}. `body` maps a field id to a Markdown string; "+
 			"a normal document keeps its text under the key content. `tickets` lists the tickets linked to it. Edit it with save_document.",
 		auth.TicketRead, false, func(ctx context.Context, me auth.Identity, in idArgs) (any, error) {
+			if err := requireIDs("id", in.ID); err != nil {
+				return nil, err
+			}
+
 			doc, err := d.documents.Get(ctx, me.AccountID, in.ID)
 			if err != nil {
 				return nil, documentError(err)
@@ -392,6 +400,10 @@ func registerMCPReads(s *mcp.Server, perms map[string]auth.Permission, d *mcpDep
 		"Lists one team's statuses in board order: {id, name, category (not_started, in_progress or done), position}. "+
 			"A ticket's status_id is one of these; move_ticket also takes the name.",
 		auth.TeamRead, false, func(ctx context.Context, me auth.Identity, in teamIDArgs) (any, error) {
+			if err := requireIDs("team_id", in.TeamID); err != nil {
+				return nil, err
+			}
+
 			t, err := d.teams.Get(ctx, me.AccountID, in.TeamID)
 			if err != nil {
 				return nil, teamError(err)
@@ -419,6 +431,10 @@ func registerMCPReads(s *mcp.Server, perms map[string]auth.Permission, d *mcpDep
 	addMCPTool(s, perms, "list_sprints",
 		"Lists a project's sprints, soonest first: {id, project_id, name, start_date, end_date}. Use a sprint id as list_tickets' sprint_id.",
 		auth.TicketRead, false, func(ctx context.Context, me auth.Identity, in projectIDArgs) (any, error) {
+			if err := requireIDs("project_id", in.ProjectID); err != nil {
+				return nil, err
+			}
+
 			sprints, err := d.sprints.List(ctx, me.AccountID, in.ProjectID)
 			if err != nil {
 				return nil, sprintError(err)
@@ -435,6 +451,10 @@ func registerMCPReads(s *mcp.Server, perms map[string]auth.Permission, d *mcpDep
 	addMCPTool(s, perms, "list_labels",
 		"Lists a team's labels by name: {id, team_id, name}. Use label ids in create_ticket, update_ticket and list_tickets.",
 		auth.TicketRead, false, func(ctx context.Context, me auth.Identity, in teamIDArgs) (any, error) {
+			if err := requireIDs("team_id", in.TeamID); err != nil {
+				return nil, err
+			}
+
 			labels, err := d.labels.List(ctx, me.AccountID, in.TeamID)
 			if err != nil {
 				return nil, labelError(err)
@@ -471,6 +491,13 @@ func registerMCPWrites(s *mcp.Server, perms map[string]auth.Permission, d *mcpDe
 		"Creates a ticket in a project and returns it (see get_ticket for the shape). Only project_id and title are required. "+
 			"Send idempotency_key to make a retry safe. The new ticket appears in the activity list and live in open browsers.",
 		auth.TicketWrite, true, func(ctx context.Context, me auth.Identity, in createTicketArgs) (any, error) {
+			if err := requireIDs("project_id", in.ProjectID); err != nil {
+				return nil, err
+			}
+			if err := checkIDs("status_id", in.StatusID, "assignee_id", resolveMe(me, in.AssigneeID), "epic_id", in.EpicID); err != nil {
+				return nil, err
+			}
+
 			p := ticket.CreateParams{ProjectID: in.ProjectID, Title: in.Title, Description: in.Description,
 				StatusID: optional(in.StatusID), AssigneeID: optional(resolveMe(me, in.AssigneeID)),
 				EpicID: optional(in.EpicID), LabelIDs: in.LabelIDs, IdempotencyKey: optional(in.IdempotencyKey)}
@@ -494,6 +521,14 @@ func registerMCPWrites(s *mcp.Server, perms map[string]auth.Permission, d *mcpDe
 			"move_ticket. The write is conditional on the version just read, so a concurrent edit is refused with ticket_conflict "+
 			"carrying the current ticket. The change appears in the activity list and live in open browsers.",
 		auth.TicketWrite, true, func(ctx context.Context, me auth.Identity, in updateTicketArgs) (any, error) {
+			if err := requireIDs("id", in.ID); err != nil {
+				return nil, err
+			}
+			if err := checkIDs("assignee_id", deref(nullable(resolveMe(me, deref(in.AssigneeID)))),
+				"epic_id", deref(nullable(deref(in.EpicID)))); err != nil {
+				return nil, err
+			}
+
 			// The service replaces wholesale (PUT), so read what is there and send it back with
 			// the changes. IfVersion is the version just read: an edit that lands in between is
 			// a conflict the agent sees, not a silent overwrite.
@@ -537,6 +572,12 @@ func registerMCPWrites(s *mcp.Server, perms map[string]auth.Permission, d *mcpDe
 			"after_id another ticket in that column; otherwise it goes to the end. The move appears in the activity list and live in "+
 			"open browsers.",
 		auth.TicketWrite, true, func(ctx context.Context, me auth.Identity, in moveTicketArgs) (any, error) {
+			if err := requireIDs("id", in.ID); err != nil {
+				return nil, err
+			}
+			if err := checkIDs("status_id", in.StatusID, "before_id", in.BeforeID, "after_id", in.AfterID); err != nil {
+				return nil, err
+			}
 			if (in.StatusID == "") == (in.Status == "") {
 				return nil, newFieldError(defaultCode(http.StatusUnprocessableEntity),
 					"send exactly one of status_id and status", "arguments", "exactly one of status_id and status is required")
@@ -573,6 +614,10 @@ func registerMCPWrites(s *mcp.Server, perms map[string]auth.Permission, d *mcpDe
 		"Adds a Markdown comment to a ticket or a document (exactly one of ticket_id and document_id) and returns it. Send "+
 			"idempotency_key to make a retry safe. It appears in the activity list and live in open browsers.",
 		auth.TicketWrite, true, func(ctx context.Context, me auth.Identity, in addCommentArgs) (any, error) {
+			if err := checkIDs("ticket_id", in.TicketID, "document_id", in.DocumentID); err != nil {
+				return nil, err
+			}
+
 			c, replayed, err := d.comments.Create(ctx, me.AccountID, comment.CreateParams{
 				TicketID: optional(in.TicketID), DocumentID: optional(in.DocumentID), Body: in.Body,
 				IdempotencyKey: optional(in.IdempotencyKey),
@@ -596,6 +641,10 @@ func registerMCPWrites(s *mcp.Server, perms map[string]auth.Permission, d *mcpDe
 			"folder_id files it in a folder of its project (create_document_folder makes one); on an edit, folder_id none takes it back to the top level.",
 		auth.TicketWrite, true, func(ctx context.Context, me auth.Identity, in saveDocumentArgs) (any, error) {
 			if in.ID == "" {
+				if err := checkIDs("project_id", in.ProjectID, "team_id", in.TeamID, "folder_id", in.FolderID); err != nil {
+					return nil, err
+				}
+
 				body := map[string]any{}
 				if in.Content != nil {
 					body["content"] = *in.Content
@@ -616,6 +665,15 @@ func registerMCPWrites(s *mcp.Server, perms map[string]auth.Permission, d *mcpDe
 				}
 
 				return asDocumentBody(doc), nil
+			}
+
+			if err := checkIDs("id", in.ID); err != nil {
+				return nil, err
+			}
+			if in.FolderID != "none" {
+				if err := checkIDs("folder_id", in.FolderID); err != nil {
+					return nil, err
+				}
 			}
 
 			cur, err := d.documents.Get(ctx, me.AccountID, in.ID)
@@ -692,7 +750,7 @@ func registerMCPWrites(s *mcp.Server, perms map[string]auth.Permission, d *mcpDe
 		"Renames a project, or changes the letters its ticket ids start with, and returns it: {id, team_id, name, key}. Send only what changes. "+
 			"Fails with project_key_taken when another project has the letters. Open apps show the change live. Deleting a project is for a person to do, in the app.",
 		auth.ProjectWrite, true, func(ctx context.Context, me auth.Identity, in updateProjectArgs) (any, error) {
-			if err := checkIDs("id", in.ID); err != nil {
+			if err := requireIDs("id", in.ID); err != nil {
 				return nil, err
 			}
 			cur, err := d.projects.Get(ctx, me.AccountID, in.ID)
@@ -724,6 +782,10 @@ func registerMCPWrites(s *mcp.Server, perms map[string]auth.Permission, d *mcpDe
 		"Creates a project in a team and returns it: {id, team_id, name, key, board_id, columns}. key is the letters of its ticket ids (MMA-12), chosen from the name. Needs team_id (from list_teams) and name. "+
 			"The project comes with a board that has a column per status the team has. Open browsers show the new project live.",
 		auth.ProjectWrite, true, func(ctx context.Context, me auth.Identity, in createProjectArgs) (any, error) {
+			if err := requireIDs("team_id", in.TeamID); err != nil {
+				return nil, err
+			}
+
 			p, err := d.projects.Create(ctx, me.AccountID, project.CreateParams{TeamID: in.TeamID, Name: in.Name})
 			if err != nil {
 				return nil, projectError(err)

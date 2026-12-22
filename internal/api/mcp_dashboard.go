@@ -135,6 +135,10 @@ func registerMCPDashboard(s *mcp.Server, perms map[string]auth.Permission, d *mc
 	addMCPTool(s, perms, "list_milestones",
 		"Lists a project's milestones: {id, project_id, name, description (Markdown), target_date}.",
 		auth.TicketRead, false, func(ctx context.Context, me auth.Identity, in projectIDArgs) (any, error) {
+			if err := requireIDs("project_id", in.ProjectID); err != nil {
+				return nil, err
+			}
+
 			ms, err := d.milestones.List(ctx, me.AccountID, in.ProjectID)
 			if err != nil {
 				return nil, milestoneError(err)
@@ -146,6 +150,10 @@ func registerMCPDashboard(s *mcp.Server, perms map[string]auth.Permission, d *mc
 	addMCPTool(s, perms, "list_epics",
 		"Lists a project's epics: {id, project_id, name, description (Markdown)}. Use an epic id as a ticket's epic_id.",
 		auth.TicketRead, false, func(ctx context.Context, me auth.Identity, in projectIDArgs) (any, error) {
+			if err := requireIDs("project_id", in.ProjectID); err != nil {
+				return nil, err
+			}
+
 			es, err := d.epics.List(ctx, me.AccountID, in.ProjectID)
 			if err != nil {
 				return nil, epicError(err)
@@ -157,6 +165,10 @@ func registerMCPDashboard(s *mcp.Server, perms map[string]auth.Permission, d *mc
 	addMCPTool(s, perms, "list_document_folders",
 		"Lists the folders a project's documents are filed in, by name: {id, project_id, parent_id, name}. parent_id is the folder it is inside.",
 		auth.TicketRead, false, func(ctx context.Context, me auth.Identity, in listFoldersArgs) (any, error) {
+			if err := requireIDs("project_id", in.ProjectID); err != nil {
+				return nil, err
+			}
+
 			fs, err := d.documents.ListFolders(ctx, me.AccountID, in.ProjectID)
 			if err != nil {
 				return nil, folderError(err)
@@ -168,6 +180,10 @@ func registerMCPDashboard(s *mcp.Server, perms map[string]auth.Permission, d *mc
 	addMCPTool(s, perms, "list_views",
 		"Lists a team's saved ticket views by name: {id, team_id, project_id, name, layout}.",
 		auth.TicketRead, false, func(ctx context.Context, me auth.Identity, in listViewsArgs) (any, error) {
+			if err := requireIDs("team_id", in.TeamID); err != nil {
+				return nil, err
+			}
+
 			pg, err := d.views.List(ctx, me.AccountID, savedview.ListParams{TeamID: in.TeamID, Limit: 200})
 			if err != nil {
 				return nil, savedViewError(err)
@@ -195,7 +211,7 @@ func registerMCPDashboard(s *mcp.Server, perms map[string]auth.Permission, d *mc
 			"empty; fill it with save_dashboard_piece. Returns {version, project} with the box as get_dashboard shows it. The app shows it at once, and "+
 			"undo_dashboard takes it back.",
 		auth.TicketWrite, true, func(ctx context.Context, me auth.Identity, in saveBoxArgs) (any, error) {
-			if err := checkIDs("project_id", cmp.Or(in.ProjectID, "missing")); err != nil {
+			if err := requireIDs("project_id", in.ProjectID); err != nil {
 				return nil, err
 			}
 			p, err := d.projects.Get(ctx, me.AccountID, in.ProjectID)
@@ -301,15 +317,33 @@ func badArgument(name, message string) error {
 }
 
 // checkIDs refuses an argument that is not an id, by name. An agent that sends a ticket's
-// identifier (WWO-12) should hear so rather than get a database error.
+// identifier (WWO-12) should hear so rather than get a database error. An empty one passes:
+// it is an optional argument nobody sent. requireIDs is for the rest.
 func checkIDs(args ...string) error {
 	for i := 0; i+1 < len(args); i += 2 {
 		if v := args[i+1]; v != "" && !dashboard.IsID(v) {
-			return badArgument(args[i], "must be an id (a UUID); search and the list tools find them")
+			return notAnID(args[i])
 		}
 	}
 
 	return nil
+}
+
+// requireIDs is checkIDs for arguments the tool cannot do without: empty is refused too.
+func requireIDs(args ...string) error {
+	for i := 0; i+1 < len(args); i += 2 {
+		if !dashboard.IsID(args[i+1]) {
+			return notAnID(args[i])
+		}
+	}
+
+	return nil
+}
+
+func notAnID(name string) error {
+	const message = "must be an id (a UUID); ticket identifiers like BEA-1 are not accepted, use search or the list tools to get the id"
+
+	return newFieldError(defaultCode(http.StatusUnprocessableEntity), name+" "+message, "arguments."+name, message)
 }
 
 // change applies changes, announces them, and answers with the box they were about.
