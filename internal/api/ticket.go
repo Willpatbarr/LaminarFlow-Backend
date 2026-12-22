@@ -80,7 +80,7 @@ type ticketBody struct {
 
 	UpdatedAt time.Time `json:"updated_at" doc:"When the ticket last changed - an edit, an archive or a restore. For display; to compare versions use version."`
 	UpdatedBy *string   `json:"updated_by" doc:"The account that made the last change. Null when it was not recorded (tickets from before this field existed) or that account has since been deleted - show it as someone."`
-	Position  int       `json:"position" doc:"Order within a board column: sort by position, then id. A hint, not a slot - duplicates are legal. Written by POST /tickets/{id}/move; a new ticket goes to the end of its project."`
+	Position  int       `json:"position" doc:"Order within a board column: sort by position, then id. A hint, not a slot - duplicates are legal, and a drop to the top can make it negative. Written by POST /tickets/{id}/move; a new ticket goes to the end of its project."`
 	Version   int       `json:"version" minimum:"1" doc:"Starts at 1 and rises by exactly 1 on every update, archive and restore. Send it back as If-Match to make a write conditional; also in the ETag header. See the If-Match parameter."`
 }
 
@@ -305,7 +305,7 @@ type moveTicketInput struct {
 	Preconditioned
 	Body struct {
 		StatusID string  `json:"status_id" required:"true" format:"uuid" doc:"The column the ticket lands in, as its status. Must be a status of the ticket's project's team, or status_not_found."`
-		Position *int    `json:"position,omitempty" minimum:"0" doc:"Written as given. Prefer before_id or after_id, which pick a position between neighbours."`
+		Position *int    `json:"position,omitempty" minimum:"-2147483648" doc:"Written as given. Any position read from a ticket can be sent back, a negative one too. Prefer before_id or after_id, which pick a position between neighbours."`
 		BeforeID *string `json:"before_id,omitempty" format:"uuid" doc:"Land just above this ticket, which must be a live ticket in the target column."`
 		AfterID  *string `json:"after_id,omitempty" format:"uuid" doc:"Land just below this ticket, which must be a live ticket in the target column."`
 	}

@@ -16,6 +16,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -250,20 +251,25 @@ func (s *Service) between(ctx context.Context, tx pgx.Tx, accountID, projectID s
 			return 0, nil, fmt.Errorf("ticket: move neighbour: %w", err)
 		}
 
-		if !hasOther {
-			if before {
+		switch {
+		case !hasOther && !before:
+			return nPos + positionStep, renumbered, nil
+
+		// Drops to the top go below 0, and the API takes such a position back (LBE-68). Only
+		// at the lowest number the column can store is there no room above the first card.
+		case !hasOther:
+			if nPos-positionStep >= math.MinInt32 {
 				return nPos - positionStep, renumbered, nil
 			}
 
-			return nPos + positionStep, renumbered, nil
-		}
-
-		lo, hi := *gap, nPos
-		if !before {
-			lo, hi = nPos, *gap
-		}
-		if hi-lo >= 2 {
-			return lo + (hi-lo)/2, renumbered, nil
+		default:
+			lo, hi := *gap, nPos
+			if !before {
+				lo, hi = nPos, *gap
+			}
+			if hi-lo >= 2 {
+				return lo + (hi-lo)/2, renumbered, nil
+			}
 		}
 
 		if attempt == 0 {
