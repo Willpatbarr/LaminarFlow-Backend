@@ -163,13 +163,20 @@ SELECT t.kind, t.source_id::text,
 // by its team, a document by the document rule, a comment by its parent's rule, a project
 // by its team. The same fragments every service scopes by, so a hit never shows a title
 // or a snippet its reader could not open.
+//
+// An archived ticket or document has no rows of its own, but its comments keep theirs, so
+// the comment arm also needs its parent live, as comments/list does (LBE-64). Exactly one
+// of st and sd is there; the other's archived_at is null and lets the row through.
 var visibleHit = `(CASE
 	     WHEN si.ticket_id IS NOT NULL THEN ` + account.CanSeeTicket("si.ticket_id", "$1") + `
 	     WHEN si.document_id IS NOT NULL THEN EXISTS (
 	          SELECT 1 FROM document sd WHERE sd.id = si.document_id AND ` + account.CanSeeDocument("sd", "$1") + `)
 	     WHEN si.comment_id IS NOT NULL THEN EXISTS (
-	          SELECT 1 FROM comment sc LEFT JOIN document sd ON sd.id = sc.document_id
+	          SELECT 1 FROM comment sc
+	            LEFT JOIN ticket st   ON st.id = sc.ticket_id
+	            LEFT JOIN document sd ON sd.id = sc.document_id
 	           WHERE sc.id = si.comment_id
+	             AND st.archived_at IS NULL AND sd.archived_at IS NULL
 	             AND CASE WHEN sc.ticket_id IS NOT NULL THEN ` + account.CanSeeTicket("sc.ticket_id", "$1") + `
 	                      ELSE ` + account.CanSeeDocument("sd", "$1") + ` END)
 	     WHEN si.project_source_id IS NOT NULL THEN ` + account.InProjectTeam("si.project_source_id", "$1") + `

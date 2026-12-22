@@ -263,6 +263,9 @@ func indexAllComments(ctx context.Context, tx pgx.Tx) (int, error) {
 // are nullable, so a document comment may be workspace-scoped only; a ticket comment
 // is always fully scoped. The body is Markdown, so content and preview are its
 // PlainText (LAM-143).
+//
+// A comment on an archived parent is indexed like any other: visibleHit hides it while the
+// parent is archived, so archiving and unarchiving need not touch the comment rows (LBE-64).
 const commentSelect = `
 	SELECT c.id::text,
 	       c.body,

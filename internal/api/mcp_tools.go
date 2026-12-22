@@ -210,6 +210,7 @@ func registerMCPReads(s *mcp.Server, perms map[string]auth.Permission, d *mcpDep
 	addMCPTool(s, perms, "search",
 		"Full-text search across tickets, documents, comments and projects, best match first. Returns up to `limit` hits "+
 			"{type, id, title, snippet, parent_type, parent_id}; for a comment hit parent_id is the ticket or document it is on. "+
+			"Archived tickets and documents, and the comments on them, are not found. "+
 			"Takes free text, not ids. Follow up with get_ticket or get_document.",
 		auth.TicketRead, false, func(ctx context.Context, me auth.Identity, in searchArgs) (any, error) {
 			hits, err := d.search.Find(ctx, me.AccountID, search.FindParams{Q: in.Q, Type: in.Type, Limit: in.Limit})
