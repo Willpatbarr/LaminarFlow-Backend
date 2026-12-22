@@ -6,7 +6,7 @@
 ║      Service             struct
 ║      ErrVersionNotFound  error
 ╠═ reached from ════════════════════════════════════════════════════════════════════════
-║      internal/api  →  /api/v1/dashboard · the MCP dashboard tools
+║      internal/api  →  /api/v1/dashboard · the MCP dashboard tools · DELETE /api/v1/projects/{id}
 ╚═══════════════════════════════════════════════════════════════════════════════════════
 */
 
@@ -53,7 +53,13 @@ type querier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
-// read is the newest version no later than atMost (0: the newest there is).
+type beginner interface {
+	Begin(ctx context.Context) (pgx.Tx, error)
+}
+
+// read is the newest version no later than atMost (0: the newest there is), without the boxes
+// of projects that no longer exist. DropProject takes those off as a project is deleted, but
+// not off the versions kept for undo, nor off a dashboard being given the box just then.
 func read(ctx context.Context, q querier, accountID string, atMost int) (Dashboard, error) {
 	var (
 		d   Dashboard
@@ -61,7 +67,12 @@ func read(ctx context.Context, q querier, accountID string, atMost int) (Dashboa
 	)
 
 	err := q.QueryRow(ctx,
-		`SELECT version, layout, created_at FROM dashboard
+		`SELECT version,
+		        (SELECT coalesce(jsonb_agg(b.box ORDER BY b.n), '[]')
+		           FROM jsonb_array_elements(layout) WITH ORDINALITY AS b(box, n)
+		          WHERE EXISTS (SELECT 1 FROM project p WHERE p.id = (b.box->>'project_id')::uuid)),
+		        created_at
+		   FROM dashboard
 		  WHERE account_id = $1::uuid AND ($2 = 0 OR version <= $2)
 		  ORDER BY version DESC LIMIT 1`, accountID, atMost).Scan(&d.Version, &raw, &d.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -119,7 +130,7 @@ type Result struct {
 func (s *Service) Apply(ctx context.Context, accountID string, changes []Change, strict bool) (Result, error) {
 	var res Result
 
-	err := s.write(ctx, accountID, func(tx pgx.Tx, cur Dashboard) ([]Box, error) {
+	err := write(ctx, s.pool, accountID, func(tx pgx.Tx, cur Dashboard) ([]Box, error) {
 		boxes := clone(cur.Boxes)
 
 		for i, c := range changes {
@@ -146,7 +157,7 @@ func (s *Service) Apply(ctx context.Context, accountID string, changes []Change,
 func (s *Service) Undo(ctx context.Context, accountID string, to *int) (Result, error) {
 	var res Result
 
-	err := s.write(ctx, accountID, func(tx pgx.Tx, cur Dashboard) ([]Box, error) {
+	err := write(ctx, s.pool, accountID, func(tx pgx.Tx, cur Dashboard) ([]Box, error) {
 		want := cur.Version - 1
 		if to != nil {
 			want = *to
@@ -172,11 +183,46 @@ func (s *Service) Undo(ctx context.Context, accountID string, to *int) (Result, 
 	return res, err
 }
 
+// DropProject takes a project's box off every dashboard that has one, in tx, which is about to
+// delete the project. It returns the changed dashboards by account, for the caller to announce
+// once tx is committed.
+func (s *Service) DropProject(ctx context.Context, tx pgx.Tx, projectID string) (map[string]Dashboard, error) {
+	// In one order, so that two projects deleted at once do not wait for each other's locks.
+	rows, err := tx.Query(ctx,
+		`SELECT account_id::text
+		   FROM (SELECT DISTINCT ON (account_id) account_id, layout
+		           FROM dashboard ORDER BY account_id, version DESC) newest
+		  WHERE layout @> jsonb_build_array(jsonb_build_object('project_id', $1::uuid::text))
+		  ORDER BY account_id`, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("dashboard: find project: %w", err)
+	}
+	accounts, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("dashboard: find project: %w", err)
+	}
+
+	changed := map[string]Dashboard{}
+	for _, accountID := range accounts {
+		var res Result
+		if err := write(ctx, tx, accountID, func(_ pgx.Tx, cur Dashboard) ([]Box, error) {
+			return After(cur.Boxes, Change{Do: RemoveProject, ProjectID: projectID}), nil
+		}, &res); err != nil {
+			return nil, err
+		}
+		if res.Changed {
+			changed[accountID] = res.Dashboard
+		}
+	}
+
+	return changed, nil
+}
+
 // write runs one change to the current dashboard under a lock on the account, and stores
 // what comes out as the next version. The lock is advisory because an account with no
-// dashboard yet has no row to lock.
-func (s *Service) write(ctx context.Context, accountID string, change func(tx pgx.Tx, cur Dashboard) ([]Box, error), res *Result) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+// dashboard yet has no row to lock. db is the pool, or a transaction to do it in.
+func write(ctx context.Context, db beginner, accountID string, change func(tx pgx.Tx, cur Dashboard) ([]Box, error), res *Result) error {
+	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('dashboard:' || lower($1), 0))`, accountID); err != nil {
 			return fmt.Errorf("dashboard: lock: %w", err)
 		}
