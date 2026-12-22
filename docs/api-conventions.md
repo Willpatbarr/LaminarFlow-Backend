@@ -395,7 +395,9 @@ decided server-side from the file's first bytes; what the client declared only b
 between kinds of text and Office files. Only a closed list is stored (raster images, pdf,
 text, csv, markdown, json, zip, gzip, Office files, generic binary): HTML, SVG and XML are
 `415 attachment_type_not_allowed`. The filename is sanitised and is only ever used to name a
-download; the file is stored under a generated uuid.
+download; the file is stored under a generated uuid. `%22`, `%0A` and `%0D` in a multipart
+filename are read as the characters browsers escape that way (the line breaks are then removed);
+no other `%` sequence is decoded.
 
 **The stable URL.** `url` is `/api/v1/attachments/{id}`, relative to the origin, and does not
 change. A document that embeds an image stores that URL in its Markdown: `![alt](/api/v1/attachments/<id>)`.
