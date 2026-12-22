@@ -206,6 +206,13 @@ func Find(boxes []Box, pieceID string) (Box, Piece, bool) {
 	return boxes[i], boxes[i].Pieces[j], true
 }
 
+// After is boxes with c made, or as they were when it does not apply. boxes is not touched.
+func After(boxes []Box, c Change) []Box {
+	next, _ := apply(clone(boxes), c)
+
+	return next
+}
+
 // place is where a wanted position lands among n things: the end when there is none, or
 // when there are fewer things than the caller thought.
 func place(want *int, n int) int {

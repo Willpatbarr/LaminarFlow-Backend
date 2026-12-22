@@ -93,5 +93,6 @@ account delete) are all reachable by a token, so the API is a superset of the UI
 7. **The dashboard is changed by small edits, not replaced** (`POST /dashboard/changes`): the app
    and an agent edit it at the same time, and a whole layout sent back would undo the other's
    change. There is no REST undo; the MCP tool `undo_dashboard` has it. Scopes are `ticket:*`.
+   Naming something the caller cannot read is refused by the MCP tools and skipped over REST.
 8. **Deleting a project is for people**: `DELETE /projects/{id}` has no MCP tool. It takes every
    ticket with it and only a backup brings them back, so the app asks for the project's name first.
