@@ -179,11 +179,11 @@ remove on `status_id`; there is no version, so re-list on doubt.
 
 `team.updated` (from `PUT /teams/{id}`, and since LAM-199 also from `POST /teams`, so a new team reaches the creator's other open clients - nobody else is in it yet; an idempotent replay announces nothing) carries `type`, `actor_id`, `at`, `team_id` and `team` (the whole
 `TeamBody`). `project.updated` (from `PUT /projects/{id}` and `POST /projects`, likewise) carries `type`, `actor_id`, `at`, `team_id`,
-`project_id` and `project` (the whole `ProjectBody`; on a rename `board_id` is null and `columns` empty, as on
-`GET /projects/{id}`, so keep the board you already have; on a create it is the body the POST returned). Neither has a
+`project_id` and `project` (the whole `ProjectBody`, the same as `GET /projects/{id}` answers, with its `board_id` and `columns`;
+`board_id` is null only when the project has no board). Neither has a
 version: upsert on the id and re-list on doubt. The MCP tools `create_team` and `create_project` announce the same frames. Needs `team:read` / `project:read`.
 
-`project.deleted` carries `project_id`, `team_id` and `project` (as it was). The project's tickets,
+`project.deleted` carries `project_id`, `team_id` and `project` (as it was, its board included). The project's tickets,
 epics, sprints, milestones, boards, folders and saved views (LFS-86: every view whose `project_id` is
 the project, anyone's) went with it and are **not** announced one by one: drop them, or list again.
 Saved views have no events of their own, so this frame is the only word a client gets that they are gone. Its documents moved to the team and are announced first, as

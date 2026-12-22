@@ -76,7 +76,7 @@ type projectColumnBody struct {
 	ID       string `json:"id"`
 	Name     string `json:"name"`
 	Position int    `json:"position"`
-	StatusID string `json:"status_id"`
+	StatusID string `json:"status_id" doc:"The status the column holds: the first, in the team's order, when it holds several, and empty when it holds none."`
 }
 
 type projectBody struct {
@@ -84,8 +84,8 @@ type projectBody struct {
 	TeamID  string              `json:"team_id"`
 	Name    string              `json:"name"`
 	Key     *string             `json:"key" doc:"The letters of the project's ticket ids: 3 to 5 capital letters, unique within the workspace. A ticket of project MMA is MMA-12. Null only for a project created before keys existed and not yet given one."`
-	BoardID *string             `json:"board_id" doc:"The board seeded on creation. Null when bare - a project with no board is legal."`
-	Columns []projectColumnBody `json:"columns" doc:"One per status the team had. Empty when bare."`
+	BoardID *string             `json:"board_id" doc:"The project's board: the one seeded on creation, or the oldest it has if that was deleted. Null when it has none - a project with no board is legal. POST /boards/list has them all."`
+	Columns []projectColumnBody `json:"columns" doc:"The columns of board_id, in board order; on creation, one per status the team had. Empty when there is no board. GET /boards/{id} has each column whole."`
 }
 
 type renameTeamInput struct {

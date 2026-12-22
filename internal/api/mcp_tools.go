@@ -413,7 +413,7 @@ func registerMCPReads(s *mcp.Server, perms map[string]auth.Permission, d *mcpDep
 		})
 
 	addMCPTool(s, perms, "list_projects",
-		"Lists the workspace's projects by name: {id, team_id, name}. A ticket is filed in a project, and a project belongs to a team.",
+		"Lists the workspace's projects by name: {id, team_id, name, key, board_id, columns}. A ticket is filed in a project, and a project belongs to a team.",
 		auth.ProjectRead, false, func(ctx context.Context, me auth.Identity, in pageArgs) (any, error) {
 			pg, err := d.projects.List(ctx, me.AccountID, project.ListParams{Limit: in.Limit, Cursor: in.Cursor})
 			if err != nil {
@@ -747,7 +747,7 @@ func registerMCPWrites(s *mcp.Server, perms map[string]auth.Permission, d *mcpDe
 		})
 
 	addMCPTool(s, perms, "update_project",
-		"Renames a project, or changes the letters its ticket ids start with, and returns it: {id, team_id, name, key}. Send only what changes. "+
+		"Renames a project, or changes the letters its ticket ids start with, and returns it: {id, team_id, name, key, board_id, columns}. Send only what changes. "+
 			"Fails with project_key_taken when another project has the letters. Open apps show the change live. Deleting a project is for a person to do, in the app.",
 		auth.ProjectWrite, true, func(ctx context.Context, me auth.Identity, in updateProjectArgs) (any, error) {
 			if err := requireIDs("id", in.ID); err != nil {

@@ -3975,14 +3975,14 @@
             "type": "string"
           },
           "board_id": {
-            "description": "The board seeded on creation. Null when bare - a project with no board is legal.",
+            "description": "The project's board: the one seeded on creation, or the oldest it has if that was deleted. Null when it has none - a project with no board is legal. POST /boards/list has them all.",
             "type": [
               "string",
               "null"
             ]
           },
           "columns": {
-            "description": "One per status the team had. Empty when bare.",
+            "description": "The columns of board_id, in board order; on creation, one per status the team had. Empty when there is no board. GET /boards/{id} has each column whole.",
             "items": {
               "$ref": "#/components/schemas/ProjectColumnBody"
             },
@@ -4032,6 +4032,7 @@
             "type": "integer"
           },
           "status_id": {
+            "description": "The status the column holds: the first, in the team's order, when it holds several, and empty when it holds none.",
             "type": "string"
           }
         },

@@ -29,7 +29,7 @@ import (
 │      id           string
 │      before       func(ctx, tx, Project) error    run in the same transaction, first
 ├─ out ───────────────────────────────────────────
-│      Project                   as it was
+│      Project                   as it was, with its board
 │      error                     ErrNotFound · whatever a before returned
 */
 
@@ -64,6 +64,9 @@ func (s *Service) Delete(ctx context.Context, accountID, id string, before ...fu
 	}
 	if err != nil {
 		return Project{}, fmt.Errorf("project: delete read: %w", err)
+	}
+	if err := attachBoards(ctx, tx, []*Project{&pr}); err != nil {
+		return Project{}, err
 	}
 
 	for _, f := range before {

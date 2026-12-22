@@ -534,6 +534,7 @@ type eventWire struct {
 	StatusID      string         `json:"status_id"`
 
 	ProjectID string         `json:"project_id"`
+	Project   map[string]any `json:"project"`
 	BoardID   string         `json:"board_id"`
 	Board     map[string]any `json:"board"`
 	ColumnID  string         `json:"column_id"`

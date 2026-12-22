@@ -3,6 +3,7 @@ package team_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -525,8 +526,8 @@ func TestTheProjectListCanBeFilteredByTeam(t *testing.T) {
 	}
 }
 
-// The list is for choosing a project; the board is Get's job and Create's response.
-func TestProjectListEntriesCarryNoBoard(t *testing.T) {
+// LBE-61: an entry without its board reads as a project that has none.
+func TestProjectListEntriesCarryTheirBoard(t *testing.T) {
 	w := newWorld(t)
 	made := w.newProject(t, w.newTeam(t, "Mine").ID, "Core")
 	if made.BoardID == "" {
@@ -534,8 +535,8 @@ func TestProjectListEntriesCarryNoBoard(t *testing.T) {
 	}
 
 	got := w.listProjects(t, w.member, project.ListParams{}).Projects[0]
-	if got.BoardID != "" || len(got.Columns) != 0 {
-		t.Errorf("list entry carries a board: %+v", got)
+	if got.BoardID != made.BoardID || !slices.Equal(got.Columns, made.Columns) {
+		t.Errorf("list entry %+v, want the board of %+v", got, made)
 	}
 }
 
