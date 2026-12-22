@@ -248,6 +248,31 @@ func TestTheFilenameNeverReachesThePath(t *testing.T) {
 	}
 }
 
+// Browsers and curl send a double quote, a line feed and a carriage return in a multipart
+// filename as %22, %0A and %0D, and leave a percent sign alone (LBE-79).
+func TestAnEscapedUploadNameIsStoredAsItWasNamed(t *testing.T) {
+	f := newFeed(t)
+	tk := f.ticketWith(t, "Quoted", "")
+
+	for sent, want := range map[string]string{
+		`naïve %22quoted%22 name;x.csv`: `naïve "quoted" name;x.csv`,
+		`say "hi" now.csv`:              `say "hi" now.csv`,
+		`two%0D%0Alines.csv`:            `twolines.csv`, // decoded, then removed as control characters
+		`100%25 %2Fetc%2F a%20b.csv`:    `100%25 %2Fetc%2F a%20b.csv`,
+	} {
+		a := f.attach(t, f.willC, upload{fields: ownedBy(tk.ID), filename: sent, contentType: "text/csv", data: []byte("a,b\n")})
+		if a.Filename != want {
+			t.Errorf("sent %q: filename = %q, want %q", sent, a.Filename, want)
+		}
+	}
+
+	a := f.attach(t, f.willC, upload{fields: ownedBy(tk.ID), filename: "say %22hi%22 now.csv", contentType: "text/csv", data: []byte("a,b\n")})
+	cd := f.download(t, f.willC, a.ID).Header().Get("Content-Disposition")
+	if want := `attachment; filename="say _hi_ now.csv"; filename*=UTF-8''say%20%22hi%22%20now.csv`; cd != want {
+		t.Errorf("Content-Disposition = %q, want %q", cd, want)
+	}
+}
+
 func TestAnOversizeFileIs413AndNothingIsKept(t *testing.T) {
 	f := newFeed(t)
 	tk := f.ticketWith(t, "Big", "")

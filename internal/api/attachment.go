@@ -56,6 +56,12 @@ const (
 
 var uuidShape = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
+// formFilename undoes the escaping a multipart filename arrives with: browsers and curl
+// send a double quote, a line feed and a carriage return as these three (the HTML form
+// rules) and leave everything else as typed, so nothing else is decoded. The line breaks
+// are then removed by attachment.SanitizeFilename.
+var formFilename = strings.NewReplacer("%22", `"`, "%0A", "\n", "%0D", "\r")
+
 type attachmentBody struct {
 	ID          string    `json:"id" format:"uuid"`
 	TicketID    *string   `json:"ticket_id" format:"uuid" nullable:"true" doc:"The ticket the file is attached to. Exactly one of ticket_id and document_id is set."`
@@ -238,7 +244,7 @@ func readUpload(ctx context.Context, svc *attachment.Service, accountID string, 
 			return svc.Create(ctx, accountID, attachment.CreateParams{
 				TicketID:       ticketID,
 				DocumentID:     documentID,
-				Filename:       part.FileName(),
+				Filename:       formFilename.Replace(part.FileName()),
 				DeclaredType:   part.Header.Get("Content-Type"),
 				File:           part,
 				IdempotencyKey: in.key(),
@@ -312,7 +318,7 @@ func registerAttachments(api huma.API, svc *attachment.Service) {
 			"An owner the caller cannot see (absent, archived, another workspace) is a 404.\n\n" +
 			"The size is limited per file (`MAX_ATTACHMENT_BYTES`, 25 MiB by default). It is enforced while the file is read, so an oversize upload is refused part-way through: `413 attachment_too_large`, with `limit_bytes` in the body.\n\n" +
 			"The type is decided from the file's first bytes, not from the `Content-Type` the client put on the part, which only breaks ties between kinds of text and Office files. Stored types: png, jpeg, gif and webp images; pdf; plain text, csv, markdown and json; zip and gzip; Word, Excel and PowerPoint (.docx, .xlsx, .pptx); and application/octet-stream for other binary data. Anything else - HTML, SVG, XML, script, audio, video - is `415 attachment_type_not_allowed`. An empty file is a 422 at `body.file`.\n\n" +
-			"`filename` is sanitised (directory part and control characters removed, 255 bytes at most) and used only to name the download. It is never part of a path on disk.\n\n" +
+			"`filename` is sanitised (directory part and control characters removed, 255 bytes at most) and used only to name the download. `%22`, `%0A` and `%0D` in it are read as the double quote, line feed and carriage return that browsers send that way; no other `%` sequence is decoded. It is never part of a path on disk.\n\n" +
 			"Send `Idempotency-Key` to make the upload safe to retry after a lost response: the first request with a key stores the file and answers `Idempotent-Replayed: false`; any later request with the same key from the same account stores nothing, does not read its body and answers `Idempotent-Replayed: true` with the original attachment, same status 200.\n\n" +
 			"Needs a session or a token with the `ticket:write` scope.",
 		Metadata: needs(auth.TicketWrite),
