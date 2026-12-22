@@ -650,6 +650,32 @@ func TestMCPRefusesAnIDThatIsNotAUUID(t *testing.T) {
 	}
 }
 
+// LBE-62. A neighbour that is not in the target column is refused at the argument that was
+// sent, so an agent fixing its call changes the right one.
+func TestMCPMoveNamesTheNeighbourArgumentThatWasSent(t *testing.T) {
+	f := newFeed(t)
+	a, b := f.ticketWith(t, "A", ""), f.ticketWith(t, "B", "")
+	cs := f.agent(t, "ticket:read", "ticket:write")
+
+	for _, arg := range []string{"before_id", "after_id"} {
+		text, isErr := mcpCall(t, cs, "move_ticket", map[string]any{"id": a.ID, "status": "Done", arg: b.ID})
+		var e struct {
+			Code   string `json:"code"`
+			Status int    `json:"status"`
+			Errors []struct {
+				Location string `json:"location"`
+			} `json:"errors"`
+		}
+		if err := json.Unmarshal([]byte(text), &e); err != nil {
+			t.Fatalf("%s: %q is not JSON: %v", arg, text, err)
+		}
+		if !isErr || e.Code != CodeNeighbourNotFound || e.Status != http.StatusUnprocessableEntity ||
+			len(e.Errors) != 1 || e.Errors[0].Location != "arguments."+arg {
+			t.Errorf("%s: isError %v, %s - want %s at arguments.%s", arg, isErr, text, CodeNeighbourNotFound, arg)
+		}
+	}
+}
+
 // LBE-60. Arguments that do not fit a tool's input schema - one missing, one of the wrong
 // type, one the tool does not have - are a JSON tool error like any other, for every tool.
 func TestMCPArgumentsThatDoNotFitTheSchemaAreALocated422(t *testing.T) {

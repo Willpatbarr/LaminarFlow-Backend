@@ -13,6 +13,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -599,6 +600,15 @@ func registerMCPWrites(s *mcp.Server, perms map[string]auth.Permission, d *mcpDe
 			t, renumbered, err := d.tickets.Move(ctx, me.AccountID, ticket.MoveParams{
 				ID: in.ID, StatusID: statusID, BeforeID: optional(in.BeforeID), AfterID: optional(in.AfterID),
 			})
+			if errors.Is(err, ticket.ErrNeighbourNotFound) {
+				loc := "arguments.before_id"
+				if in.AfterID != "" {
+					loc = "arguments.after_id"
+				}
+
+				return nil, newFieldError(CodeNeighbourNotFound, "the neighbour is not a ticket in the target column",
+					loc, "no such ticket in the target column")
+			}
 			if err != nil {
 				return nil, ticketError(ctx, d.accounts, err)
 			}
