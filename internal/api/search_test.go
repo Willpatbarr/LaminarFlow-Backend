@@ -339,6 +339,64 @@ func TestSearchCommentHitsNameTheirParent(t *testing.T) {
 	}
 }
 
+// LBE-64. A comment leaves search with the ticket or document it is on, and comes back
+// with it, a rebuild made while the parent is archived included.
+func TestSearchHidesCommentsOfAnArchivedParent(t *testing.T) {
+	for _, tc := range []struct{ parent, path, word string }{
+		{"ticket", "/tickets/", "besglacier"},
+		{"document", "/documents/", "besmoraine"},
+	} {
+		t.Run(tc.parent, func(t *testing.T) {
+			f := newFeed(t)
+
+			parents := map[string]string{
+				"ticket":   f.ticketWith(t, "Parent ticket", "").ID,
+				"document": f.document(t, f.willC, map[string]any{"title": "Parent doc", "type": "normal", "body": map[string]any{"content": "x"}}).ID,
+			}
+			// One comment on each: the other parent stays live, so its comment must stay found.
+			for kind, id := range parents {
+				f.comment(t, f.willC, map[string]any{kind + "_id": id, "body": "a " + tc.word + " comment"})
+			}
+
+			check := func(when string, want ...string) {
+				t.Helper()
+				hits := f.search(t, f.willC, map[string]any{"q": tc.word, "type": "comment"})
+				got := map[string]bool{}
+				for _, h := range hits {
+					got[*h.ParentType] = true
+				}
+				if len(hits) != len(want) {
+					t.Errorf("%s: comments found on %v, want %v", when, got, want)
+				}
+				for _, w := range want {
+					if !got[w] {
+						t.Errorf("%s: the comment on the %s is not found", when, w)
+					}
+				}
+			}
+			other := map[string]string{"ticket": "document", "document": "ticket"}[tc.parent]
+			path := V1 + tc.path + parents[tc.parent]
+
+			check("before", tc.parent, other)
+
+			if rec := call(t, f.mux, http.MethodDelete, path, nil, f.willC); rec.Code != http.StatusNoContent {
+				t.Fatalf("archive: %d %s", rec.Code, rec.Body)
+			}
+			check("archived", other)
+
+			if _, err := search.NewService(f.pool).Rebuild(testCtx(t)); err != nil {
+				t.Fatalf("rebuild: %v", err)
+			}
+			check("archived, after a rebuild", other)
+
+			if rec := call(t, f.mux, http.MethodPost, path+"/unarchive", nil, f.willC); rec.Code != http.StatusNoContent {
+				t.Fatalf("unarchive: %d %s", rec.Code, rec.Body)
+			}
+			check("unarchived", tc.parent, other)
+		})
+	}
+}
+
 // LAM-157. The last word typed matches as a prefix on every kind, and a whole-word match
 // ranks above a prefix-only one.
 func TestSearchMatchesThePrefixOfTheLastWordOnEveryKind(t *testing.T) {

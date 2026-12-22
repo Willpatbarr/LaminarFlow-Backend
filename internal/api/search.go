@@ -68,7 +68,7 @@ func registerSearch(api huma.API, svc *search.Service) {
 		Summary:     "Search tickets, projects, documents and comments (a read - POST for the body)",
 		Description: "The best matches for `q` across every workspace you belong to, best first. A title match ranks above a match in the text. " +
 			"A document is searched by title and by each aspect field's value, and a result names the field that matched in `field_label`. " +
-			"Archived tickets and documents are not searched. Returns the top `limit` results: there is no cursor. " +
+			"Archived tickets and documents are not searched, and neither are the comments on them. Returns the top `limit` results: there is no cursor. " +
 			"A `q` that is empty or only whitespace is a 422 at `body.q`.",
 		Metadata: needs(auth.TicketRead),
 	}, func(ctx context.Context, in *searchInput) (*searchOutput, error) {
