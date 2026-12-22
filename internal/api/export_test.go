@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -190,5 +191,52 @@ func TestExportHoldsOnlyWhatTheCallerCanRead(t *testing.T) {
 		if strings.Contains(all, leak) {
 			t.Errorf("carol's export holds %q", leak)
 		}
+	}
+}
+
+// LBE-59. The idempotency table's file was idempotency_keies.json. Every file name is
+// listed, in the zip and in the manifest, because scripts read the export by name.
+func TestExportFileNamesArePluralTableNames(t *testing.T) {
+	f := newFeed(t)
+
+	rec := call(t, f.mux, http.MethodPost, V1+"/export", nil, f.willC)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("export: %d %.300s", rec.Code, rec.Body)
+	}
+	files := zipFiles(t, rec.Body.Bytes())
+
+	var m export.Manifest
+	if err := json.Unmarshal(files["manifest.json"], &m); err != nil {
+		t.Fatalf("manifest: %v", err)
+	}
+
+	want := []string{
+		"accounts.json", "activities.json", "aspect_type_fields.json", "aspect_types.json", "attachments.json",
+		"board_column_statuses.json", "board_columns.json", "boards.json", "comment_reviewers.json", "comments.json",
+		"dashboards.json", "document_folders.json", "documents.json", "epics.json", "idempotency_keys.json",
+		"labels.json", "milestones.json", "projects.json", "saved_views.json", "search_index_versions.json",
+		"settings.json", "sprints.json", "statuses.json", "team_members.json", "teams.json", "ticket_counters.json",
+		"ticket_documents.json", "ticket_labels.json", "ticket_sprints.json", "tickets.json",
+		"workspace_members.json", "workspaces.json",
+	}
+
+	var inZip, inManifest []string
+	for name := range files {
+		if name != "manifest.json" && !strings.HasPrefix(name, "documents/") {
+			inZip = append(inZip, name)
+		}
+	}
+	for name := range m.Files {
+		inManifest = append(inManifest, name)
+	}
+	slices.Sort(want)
+	slices.Sort(inZip)
+	slices.Sort(inManifest)
+
+	if !slices.Equal(inZip, want) {
+		t.Errorf("zip holds %v\nwant %v", inZip, want)
+	}
+	if !slices.Equal(inManifest, want) {
+		t.Errorf("manifest lists %v\nwant %v", inManifest, want)
 	}
 }

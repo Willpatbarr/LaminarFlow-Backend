@@ -297,11 +297,12 @@ func indent(raw []byte) ([]byte, error) {
 	return append(out, '\n'), nil
 }
 
+// plural names a table's file. A "y" after a vowel takes a plain "s": key, keys.
 func plural(t string) string {
 	switch {
 	case strings.HasSuffix(t, "s"):
 		return t + "es"
-	case strings.HasSuffix(t, "y"):
+	case strings.HasSuffix(t, "y") && !strings.ContainsAny(t[max(0, len(t)-2):len(t)-1], "aeiou"):
 		return strings.TrimSuffix(t, "y") + "ies"
 	}
 
