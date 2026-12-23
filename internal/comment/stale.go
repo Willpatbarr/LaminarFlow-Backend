@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/document"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/search"
@@ -106,9 +107,10 @@ func threshold(ctx context.Context, tx pgx.Tx, workspaceID string) (int, error) 
 // (body[field_id], or body["content"] when field_id is null) sliced by region_start and
 // region_end, before and after the write. If ChangedRunes of the two
 // exceeds the threshold percent of the before length, the request becomes pending with
-// stale_reason set, in the write's transaction. The slice is by the stored offsets, which are
-// not shifted by edits before the region: a request whose range has drifted compares
-// whatever now sits at the old offsets (a known limit, docs/review-requests.md).
+// stale_reason set, in the write's transaction. Before the rule, every anchored comment on the
+// document (any status, plain comments too) has its offsets moved with its words (track,
+// LFW-100), so the after slice is read where the words now are and an edit above a request
+// does not make it stale.
 //
 // Only approved requests can go stale. A pending or changes_requested request has no approval
 // to invalidate.
@@ -123,11 +125,8 @@ func (s *Service) StaleReviews(ctx context.Context, tx pgx.Tx, c document.Change
 	rows, err := tx.Query(ctx,
 		`SELECT id::text, field_id::text, region_start, region_end, COALESCE(review_status, ''), COALESCE(anchor_text, '')
 		   FROM comment
-		  WHERE document_id = $1::uuid
-		    AND (($2 AND region_start IS NOT NULL)
-		         OR ($3 AND field_id IS NOT NULL AND region_start IS NOT NULL)
-		         OR review_status = 'approved')
-		  ORDER BY created_at, id FOR UPDATE`, c.DocumentID, c.Conversion != nil, c.Type == document.TypeNormal)
+		  WHERE document_id = $1::uuid AND region_start IS NOT NULL
+		  ORDER BY created_at, id FOR UPDATE`, c.DocumentID)
 	if err != nil {
 		return nil, fmt.Errorf("comment: reviews: %w", err)
 	}
@@ -144,6 +143,9 @@ func (s *Service) StaleReviews(ctx context.Context, tx pgx.Tx, c document.Change
 		// beforeStart and beforeEnd are the offsets the text is read at before the write:
 		// start and end, unless the request was moved back into ContentKey (LBE-76).
 		beforeStart, beforeEnd int
+
+		// repointed is set when a conversion rule above already moved it this write.
+		repointed bool
 	}
 	var reviews []anchor
 	for rows.Next() {
@@ -194,7 +196,7 @@ func (s *Service) StaleReviews(ctx context.Context, tx pgx.Tx, c document.Change
 				  WHERE id = $1::uuid`, a.id, field, start, end); err != nil {
 				return nil, fmt.Errorf("comment: re-anchor review: %w", err)
 			}
-			a.aft, a.start, a.end = field, start, end
+			a.aft, a.start, a.end, a.repointed = field, start, end, true
 			changed = append(changed, a.id)
 		}
 	}
@@ -218,9 +220,32 @@ func (s *Service) StaleReviews(ctx context.Context, tx pgx.Tx, c document.Change
 				  WHERE id = $1::uuid`, a.id, start, end); err != nil {
 				return nil, fmt.Errorf("comment: re-anchor review to content: %w", err)
 			}
-			a.aft, a.start, a.end = document.ContentKey, start, end
+			a.aft, a.start, a.end, a.repointed = document.ContentKey, start, end, true
 			changed = append(changed, a.id)
 		}
+	}
+
+	// LFW-100: an edit elsewhere in the field moves every range with its words, so an edit above
+	// a request no longer leaves it pointing at other text (and its approval stale). Requests of
+	// any status and plain comments alike; the stale rule below then compares the text at the
+	// old offsets before the write with the text at the new ones after it.
+	for i := range reviews {
+		a := &reviews[i]
+		if a.repointed || !a.hasRegion {
+			continue
+		}
+		before, after := storedText(c.Before[a.before]), storedText(c.After[a.aft])
+		start, end := track(before, after, a.start, a.end)
+		if start == a.start && end == a.end {
+			continue
+		}
+		if _, err := tx.Exec(ctx,
+			`UPDATE comment SET region_start = $2, region_end = $3, updated_at = now()
+			  WHERE id = $1::uuid`, a.id, start, end); err != nil {
+			return nil, fmt.Errorf("comment: move anchor: %w", err)
+		}
+		a.start, a.end = start, end
+		changed = append(changed, a.id)
 	}
 
 	var approved []anchor
@@ -255,10 +280,69 @@ func (s *Service) StaleReviews(ctx context.Context, tx pgx.Tx, c document.Change
 			  WHERE id = $1::uuid`, a.id, StaleReasonText); err != nil {
 			return nil, fmt.Errorf("comment: stale review: %w", err)
 		}
-		changed = append(changed, a.id)
+		if !slices.Contains(changed, a.id) {
+			changed = append(changed, a.id)
+		}
 	}
 
 	return changed, nil
+}
+
+// track says where the range start..end of before sits in after (LFW-100). The edit is the
+// stretch between the common prefix and the common suffix, as ChangedRunes measures it. A range
+// wholly before it keeps its offsets; one wholly after it moves by the change in length. A
+// range the edit touches is searched for: the occurrence of its old text nearest its old start,
+// so an edit above and below in one write still follows the words. Text that is no longer there
+// (a rewrite) keeps the old offsets, where the stale rule sees the change. In code points.
+func track(before, after string, start, end int) (int, int) {
+	if before == after {
+		return start, end
+	}
+	b, a := []rune(before), []rune(after)
+
+	prefix := 0
+	for prefix < len(b) && prefix < len(a) && b[prefix] == a[prefix] {
+		prefix++
+	}
+	suffix := 0
+	for suffix < len(b)-prefix && suffix < len(a)-prefix && b[len(b)-1-suffix] == a[len(a)-1-suffix] {
+		suffix++
+	}
+
+	switch {
+	case end <= prefix:
+		return start, end
+	case start >= len(b)-suffix:
+		delta := len(a) - len(b)
+		return start + delta, end + delta
+	}
+
+	if start >= end || end > len(b) {
+		return start, end
+	}
+	needle := string(b[start:end])
+	best := -1
+	for i := 0; i+(end-start) <= len(a); i++ {
+		if string(a[i:i+(end-start)]) != needle {
+			continue
+		}
+		if best < 0 || abs(i-start) < abs(best-start) {
+			best = i
+		}
+	}
+	if best < 0 {
+		return start, end
+	}
+
+	return best, best + (end - start)
+}
+
+func abs(n int) int {
+	if n < 0 {
+		return -n
+	}
+
+	return n
 }
 
 // reanchor says where a request that anchored into ContentKey points once the document is an
