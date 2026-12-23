@@ -122,7 +122,7 @@ Runs `release.yml` on GitHub. Omitting `-f` builds against the frontend's `main`
 
 ## Adopt a hand-built database inside the container
 
-    docker compose -f deploy/docker-compose.yml run --rm app /migrate baseline
+    docker compose -f deploy/docker-compose.yml run --rm --entrypoint /migrate app baseline
 
 ## Start and stop Postgres — run on the host that owns the database
 
