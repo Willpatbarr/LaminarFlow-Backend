@@ -161,14 +161,20 @@ and after the write (as for "changed characters"):
 
 * a range that ends at or before the edit keeps its offsets;
 * a range that starts at or after it moves by the change in length;
-* a range the edit touches moves to the occurrence of its old text (the text at its offsets before
-  the write) nearest its old start, so an edit above and below it in one write still follows it;
-  when that text is no longer in the field (it was itself edited) the offsets stay, and the stale
-  rule compares what is there.
+* a range the edit touches moves only when it is certain to be the same words: its old text (the
+  text at its offsets before the write) must occur as many times in the field after the write as
+  before, the copy that was the range is found again by its place in that order, and that copy
+  must overlap the edit (a match wholly in the unchanged text before or after the edit was there
+  already). So an edit above and below it in one write still follows it. Otherwise the offsets
+  stay and the stale rule compares what is there: a rewrite of approved words goes stale even when
+  a copy of them is left elsewhere in the field (a quote, a repeated heading). When in doubt the
+  range does not move, and an approval goes back to pending rather than follow other words.
 
 The stale rule then reads the before text at the old offsets and the after text at the new ones,
 so an edit above an approval leaves it approved. Each moved request is announced as
-`review_request.updated` (a plain comment as `comment.updated`), with the new offsets in the body.
+`review_request.updated`, with the new offsets in the body. A plain comment that only moved is
+not announced (its new offsets come with the next read of it); one re-pointed by a conversion
+still is, as `comment.updated`.
 `anchor_text` is not changed. A request moved by a conversion (below) is not moved again by this
 rule in the same write.
 

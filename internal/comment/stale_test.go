@@ -80,3 +80,47 @@ func TestTrackMovesARangeWithItsWords(t *testing.T) {
 		}
 	}
 }
+
+// LFW-100 review. The old words found elsewhere in the field are not these words: a rewrite of
+// approved text with a copy of it somewhere else must stay where it was, so the stale rule sees it.
+func TestTrackDoesNotJumpToAnotherCopy(t *testing.T) {
+	// at is the rune offset of the nth (from 0) occurrence of sub in s.
+	at := func(s, sub string, nth int) int {
+		r, n := []rune(s), []rune(sub)
+		for i := 0; i+len(n) <= len(r); i++ {
+			if string(r[i:i+len(n)]) == sub {
+				if nth == 0 {
+					return i
+				}
+				nth--
+			}
+		}
+		t.Fatalf("%q has no copy %d of %q", s, nth, sub)
+		return -1
+	}
+	for _, c := range []struct {
+		name, before, after, words string
+		copy                       int // which copy of words in before is the range
+		wantStart                  int // -1: where it was
+	}{
+		{"the review input", "Ship on Monday.\n\nWe said: Ship on Monday.", "Ship on Friday.\n\nWe said: Ship on Monday.", "Ship on Monday.", 0, -1},
+		{"a repeated heading", "## Plan\n\ntext one\n\n## Plan\n\ntext two", "## Plan\n\ntext one\n\n## Steps\n\ntext two", "## Plan", 1, -1},
+		{"a copy before the range", "Ship it.\n\nShip it.", "Ship it.\n\nShip now.", "Ship it.", 1, -1},
+		{"emoji in the text", "🎉 Ship on Monday. 🎊 Ship on Monday.", "🎉 Ship on Friday. 🎊 Ship on Monday.", "Ship on Monday.", 0, -1},
+		{"a copy between two edits", "Ship it. mid Ship it. end", "Ship now. mid Ship it. end!", "Ship it.", 0, -1},
+		// Both copies kept, edits above and below: the same copy, moved.
+		{"edits around two kept copies", "A. Ship it. B. Ship it.", "XA. Ship it. B. Ship it.Y", "Ship it.", 0, 4},
+		{"edits around two kept copies, the second", "A. Ship it. B. Ship it.", "XA. Ship it. B. Ship it.Y", "Ship it.", 1, 16},
+	} {
+		start := at(c.before, c.words, c.copy)
+		end := start + len([]rune(c.words))
+		want := c.wantStart
+		if want < 0 {
+			want = start
+		}
+		s, e := track(c.before, c.after, start, end)
+		if s != want || e != want+(end-start) {
+			t.Errorf("%s: track = %d..%d, want %d..%d", c.name, s, e, want, want+(end-start))
+		}
+	}
+}
