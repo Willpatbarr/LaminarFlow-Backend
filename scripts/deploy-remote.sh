@@ -63,10 +63,13 @@ for f in backup.sh restore.sh; do
 done
 
 # The remote half runs as one script so every step shares a shell.
+# ssh joins its arguments with spaces and the remote shell splits them again, so an empty
+# argument would vanish: an empty LAN_HOST travels as "-" and is turned back into "".
 ssh "$HOST" sh -s -- "$REMOTE_DIR" "$TAG" "$NODE_VERSION" "$GO_VERSION" \
-    "$APP_BIND" "$APP_PORT" "$BUILD_CPUS" "$BUILD_MEM" "$MIN_AVAIL_MB" "$LAN_HOST" <<'REMOTE'
+    "$APP_BIND" "$APP_PORT" "$BUILD_CPUS" "$BUILD_MEM" "$MIN_AVAIL_MB" "${LAN_HOST:--}" <<'REMOTE'
 set -eu
-DIR="$HOME/$1"; TAG="$2"; NODE="$3"; GO="$4"; BIND="$5"; PORT="$6"; CPUS="$7"; MEM="$8"; MINMB="$9"; LAN="${10}"
+DIR="$HOME/$1"; TAG="$2"; NODE="$3"; GO="$4"; BIND="$5"; PORT="$6"; CPUS="$7"; MEM="$8"; MINMB="$9"; LAN="${10:--}"
+[ "$LAN" != "-" ] || LAN=""
 cd "$DIR"
 
 # --- .env (created once; never overwritten except the image tag) ------------
