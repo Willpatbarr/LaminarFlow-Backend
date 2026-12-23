@@ -948,3 +948,74 @@ func TestAnEditOutsideTheWordsKeepsTheApprovalWithMarkdownBeforeThem(t *testing.
 		t.Errorf("after rewriting the words = %+v, want pending, stale", got)
 	}
 }
+
+// LFW-100. An edit above a request moves its range with the words: the offsets shift, an
+// approval stands, and the move is announced. Deleting a paragraph above does the same.
+func TestAnEditAboveAReviewMovesItsAnchorAndKeepsTheApproval(t *testing.T) {
+	f := newFeed(t)
+	const text = "First line here.\n\nApproved words stay the same.\n\nSecond words here too."
+	doc := f.document(t, f.willC, map[string]any{"title": "Notes", "project_id": f.project.ID,
+		"body": map[string]string{"content": text}})
+	normal := documentWire{ID: doc.ID, Type: "normal"}
+	approved := f.review(t, f.willC, map[string]any{"document_id": doc.ID, "region_start": 18, "region_end": 32,
+		"body": "ok?", "reviewer_ids": []string{f.sarah.AccountID}})
+	open := f.review(t, f.willC, map[string]any{"document_id": doc.ID, "region_start": 49, "region_end": 61,
+		"body": "and this?", "reviewer_ids": []string{f.sarah.AccountID}})
+	if rec := f.decide(t, f.sarahC, approved.ID, "approved"); rec.Code != http.StatusOK {
+		t.Fatalf("approve: %d %s", rec.Code, rec.Body)
+	}
+	watcher := f.open(t, f.cookie(f.sarahC))
+
+	region := func(id string) (int, int) {
+		t.Helper()
+		var start, end int
+		if err := f.pool.QueryRow(testCtx(t), `SELECT region_start, region_end FROM comment WHERE id = $1::uuid`, id).
+			Scan(&start, &end); err != nil {
+			t.Fatal(err)
+		}
+		return start, end
+	}
+
+	f.putDocText(t, normal, "content", "Hello. "+text)
+	if got := f.oneReview(t, approved.ID); got.ReviewStatus != "approved" || got.StaleReason != nil {
+		t.Fatalf("after typing above = %+v, want still approved", got)
+	}
+	if s, e := region(approved.ID); s != 25 || e != 39 {
+		t.Errorf("approved range = %d..%d, want 25..39", s, e)
+	}
+	if s, e := region(open.ID); s != 56 || e != 68 {
+		t.Errorf("open range = %d..%d, want 56..68", s, e)
+	}
+	seen := map[string]bool{}
+	for len(seen) < 2 {
+		ev := readEvent(t, watcher)
+		if ev.Type == "review_request.updated" {
+			seen[ev.CommentID] = true
+		}
+	}
+	if !seen[approved.ID] || !seen[open.ID] {
+		t.Errorf("announced %v", seen)
+	}
+
+	// Deleting the first paragraph moves both back past it, and the approval still stands.
+	f.putDocText(t, normal, "content", "Approved words stay the same.\n\nSecond words here too.")
+	if got := f.oneReview(t, approved.ID); got.ReviewStatus != "approved" || got.StaleReason != nil {
+		t.Fatalf("after deleting above = %+v, want still approved", got)
+	}
+	if s, e := region(approved.ID); s != 0 || e != 14 {
+		t.Errorf("approved range after delete = %d..%d, want 0..14", s, e)
+	}
+	if s, e := region(open.ID); s != 31 || e != 43 {
+		t.Errorf("open range after delete = %d..%d, want 31..43", s, e)
+	}
+
+	// An edit after the range leaves it alone; rewriting the words still goes stale.
+	f.putDocText(t, normal, "content", "Approved words stay the same.\n\nSecond words here too. More.")
+	if s, e := region(approved.ID); s != 0 || e != 14 {
+		t.Errorf("approved range after an edit below = %d..%d, want 0..14", s, e)
+	}
+	f.putDocText(t, normal, "content", "Rejected things stay the same.\n\nSecond words here too. More.")
+	if got := f.oneReview(t, approved.ID); got.ReviewStatus != "pending" || got.StaleReason == nil {
+		t.Errorf("after a rewrite = %+v, want pending, stale", got)
+	}
+}

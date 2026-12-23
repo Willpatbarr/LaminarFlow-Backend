@@ -40,11 +40,10 @@ while reviewers are attached; the API has no such transition).
   and its length is `region_end - region_start`. `0 <= region_start <= region_end <=` the
   field's length. Equal offsets are a caret, a zero-length point. An absent or empty field
   has length 0, so only `0, 0` is accepted. A range past the end is a 422 at `body.region_end`.
-* The offsets are checked against the field's text **at the time of the request**. They are
-  not updated when the document is edited: an edit before the range leaves them pointing at
-  different words. The server does not re-anchor (ADR 6: "re-anchors or orphans it when the
-  text changes" is a reader's job, and the UI's). Stale approvals (below) use the offsets as
-  stored, so they inherit that drift.
+* The offsets are checked against the field's text **at the time of the request**. Since
+  LFW-100 every document write moves them with the words ([below](#moving-with-the-text-lfw-100)),
+  so an edit before the range no longer leaves them pointing at different words. Older servers
+  did not, so a client that may talk to one should still check `anchor_text` (next section).
 
 ### `anchor_text`
 
@@ -52,7 +51,8 @@ The text the range held when the request was made (`value[region_start:region_en
 a caret), stored in `comment.anchor_text` (migration 0041) and returned as `anchor_text`. It
 is a snapshot and never changes. It exists so a later reader can tell whether the reviewed
 text has changed (compare it with the text now at the range; if the offsets have drifted,
-search the field for it) without keeping every document version. LAM-122 builds on it; this
+search the field for it; servers before LFW-100 did not move the offsets) without keeping every
+document version. LAM-122 builds on it; this
 API does not interpret it. Rows created before 0041 and plain comments have `anchor_text`
 null.
 
@@ -152,9 +152,27 @@ Approving again (or requesting changes) clears `stale_reason`. The change is ann
 an integer 0 to 100; unset means 10. A stored value that no longer validates is read as 10 rather
 than blocking document writes.
 
-Known limit, not fixed here: offsets are not shifted by edits before the region, so a request's
-anchor can drift and the rule then compares whatever sits at the old offsets. Fixing it needs an
-anchor-tracking design. Also not here: a create, archive or an aspect-field edit made without a
+### Moving with the text (LFW-100)
+
+Before the rule above runs, every write moves the range of each comment on the document that has
+one (review requests of any status, and plain anchored comments), in the same transaction. In each
+field, the edit is the stretch between the common prefix and the common suffix of the text before
+and after the write (as for "changed characters"):
+
+* a range that ends at or before the edit keeps its offsets;
+* a range that starts at or after it moves by the change in length;
+* a range the edit touches moves to the occurrence of its old text (the text at its offsets before
+  the write) nearest its old start, so an edit above and below it in one write still follows it;
+  when that text is no longer in the field (it was itself edited) the offsets stay, and the stale
+  rule compares what is there.
+
+The stale rule then reads the before text at the old offsets and the after text at the new ones,
+so an edit above an approval leaves it approved. Each moved request is announced as
+`review_request.updated` (a plain comment as `comment.updated`), with the new offsets in the body.
+`anchor_text` is not changed. A request moved by a conversion (below) is not moved again by this
+rule in the same write.
+
+Not here: a create, archive or an aspect-field edit made without a
 document write (none exists today) does not run the rule.
 
 ## Listing
@@ -184,8 +202,7 @@ Filter fields: `document_id`, `field_id`, `author_id`, `reviewer_id`, `review_st
 ## Not here
 
 editing the
-reviewer list, per-reviewer verdicts, review requests on tickets, and
-re-anchoring when the document changes.
+reviewer list, per-reviewer verdicts, and review requests on tickets.
 
 ## Choosing reviewers: `POST /api/v1/members/list`
 
