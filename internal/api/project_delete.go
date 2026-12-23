@@ -34,14 +34,15 @@ type ticketCounts struct {
 }
 
 type deletePreviewBody struct {
-	Tickets       ticketCounts `json:"tickets" doc:"The project's tickets, live and archived. A delete takes both, with their comments, files and history."`
-	Epics         int          `json:"epics" minimum:"0" doc:"Epics a delete takes, archived ones included."`
-	Sprints       int          `json:"sprints" minimum:"0" doc:"Sprints a delete takes."`
-	Milestones    int          `json:"milestones" minimum:"0" doc:"Milestones a delete takes, archived ones included."`
-	Boards        int          `json:"boards" minimum:"0" doc:"Boards a delete takes."`
-	Folders       int          `json:"folders" minimum:"0" doc:"Document folders a delete takes."`
-	SavedViews    int          `json:"saved_views" minimum:"0" doc:"Saved views of this project a delete takes: everyone's, shared or private. Team-wide views are not counted, as they stay."`
-	DocumentsKept int          `json:"documents_kept" minimum:"0" doc:"Documents a delete keeps, archived ones included: they move to the project's team."`
+	Tickets          ticketCounts `json:"tickets" doc:"The project's tickets, live and archived. A delete takes both, with their comments, files and history."`
+	Epics            int          `json:"epics" minimum:"0" doc:"Epics a delete takes, archived ones included."`
+	Sprints          int          `json:"sprints" minimum:"0" doc:"Sprints a delete takes."`
+	Milestones       int          `json:"milestones" minimum:"0" doc:"Milestones a delete takes, archived ones included."`
+	Boards           int          `json:"boards" minimum:"0" doc:"Boards a delete takes."`
+	Folders          int          `json:"folders" minimum:"0" doc:"Document folders a delete takes."`
+	SavedViews       int          `json:"saved_views" minimum:"0" doc:"Saved views a delete takes, everyone's, shared or private: the project's own, and team-wide views of one of its boards. Other team-wide views are not counted, as they stay."`
+	SavedViewsOthers int          `json:"saved_views_others" minimum:"0" doc:"Of saved_views, the ones the caller does not own (a team's own view, which has no owner, among them)."`
+	DocumentsKept    int          `json:"documents_kept" minimum:"0" doc:"Documents a delete keeps, archived ones included: they move to the project's team."`
 }
 
 type deletePreviewOutput struct {
@@ -58,7 +59,7 @@ func registerProjectDelete(api huma.API, svc *project.Service, tickets *ticket.S
 		Path:        V1 + "/projects/{id}",
 		Summary:     "Delete a project and its tickets, for good",
 		Description: "Its tickets (archived ones too, with their comments, files and history), epics, sprints, milestones, boards, document " +
-			"folders and saved views (everyone's, shared or private; team-wide views stay) go with it, and nothing but a backup brings them back. " +
+			"folders and saved views (everyone's, shared or private, team-wide views of its boards among them; other team-wide views stay) go with it, and nothing but a backup brings them back. " +
 			"Its documents are kept: they move to the project's team. " +
 			"Its box, with its pieces, is taken off every dashboard that has one. " +
 			"Each document moved is announced as `document.updated`, then the project as `project.deleted`, " +
@@ -135,14 +136,15 @@ func registerProjectDelete(api huma.API, svc *project.Service, tickets *ticket.S
 		}
 
 		return &deletePreviewOutput{Body: deletePreviewBody{
-			Tickets:       ticketCounts{Open: open, Archived: archived},
-			Epics:         d.Epics,
-			Sprints:       d.Sprints,
-			Milestones:    d.Milestones,
-			Boards:        d.Boards,
-			Folders:       folders,
-			SavedViews:    d.SavedViews,
-			DocumentsKept: docs,
+			Tickets:          ticketCounts{Open: open, Archived: archived},
+			Epics:            d.Epics,
+			Sprints:          d.Sprints,
+			Milestones:       d.Milestones,
+			Boards:           d.Boards,
+			Folders:          folders,
+			SavedViews:       d.SavedViews,
+			SavedViewsOthers: d.SavedViewsOthers,
+			DocumentsKept:    docs,
 		}}, nil
 	})
 }
