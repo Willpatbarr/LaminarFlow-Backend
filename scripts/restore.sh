@@ -65,9 +65,20 @@ if [ -n "$(dc ps -q --status running app 2>/dev/null)" ]; then
     echo "the app container is running in this project; refusing. Stop it, or restore into a fresh project." >&2
     exit 1
 fi
-if [ -d "$FILES" ] && [ -n "$(ls -A "$FILES" 2>/dev/null | grep -v '^\.tmp$' || true)" ]; then
-    echo "$FILES is not empty; refusing to restore over it." >&2
-    exit 1
+# The folder is owned by uid 65532 with mode 700, so the host user cannot list it: look
+# inside through a throwaway container, as the other steps do. If even that fails, the
+# folder is treated as not empty.
+if [ -d "$FILES" ]; then
+    if ! ENTRIES=$(docker run --rm -v "$FILES:/files:ro" --entrypoint sh "$HELPER_IMAGE" \
+        -c 'ls -A /files | grep -v "^\.tmp$" | wc -l'); then
+        echo "could not look inside $FILES (docker run $HELPER_IMAGE failed); refusing to restore over it." >&2
+        exit 1
+    fi
+    ENTRIES=$(echo "$ENTRIES" | tr -d ' ')
+    if [ "$ENTRIES" != 0 ]; then
+        echo "$FILES is not empty ($ENTRIES entries); refusing to restore over it." >&2
+        exit 1
+    fi
 fi
 
 echo "==> checking the archive"
