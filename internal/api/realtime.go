@@ -117,6 +117,10 @@ var eventPermission = map[string]auth.Permission{
 
 	realtime.ActivityCreated: auth.TicketRead,
 
+	// LFW-102. Attachments are read with ticket:read, as comments are.
+	realtime.AttachmentCreated: auth.TicketRead,
+	realtime.AttachmentDeleted: auth.TicketRead,
+
 	realtime.DashboardUpdated: auth.TicketRead,
 
 	// ADR 0009. The account's own news; a token that may list teams may be told to re-list.
@@ -189,6 +193,9 @@ var eventAudience = map[string]func(realtime.Event) account.Scope{
 
 	realtime.ActivityCreated: audByParent,
 
+	realtime.AttachmentCreated: audByParent,
+	realtime.AttachmentDeleted: audByParent,
+
 	realtime.DashboardUpdated: audNobody,
 	realtime.TeamJoined:       audNobody,
 }
@@ -207,7 +214,7 @@ func audByTicketAndDocument(ev realtime.Event) account.Scope {
 	return account.Scope{TicketID: ev.TicketID, DocumentID: ev.DocumentID}
 }
 
-// audByParent is a comment's or an activity entry's ticket or document, exactly one.
+// audByParent is a comment's, an activity entry's or an attachment's ticket or document, exactly one.
 func audByParent(ev realtime.Event) account.Scope {
 	switch {
 	case ev.TicketID != "" && ev.DocumentID == "":

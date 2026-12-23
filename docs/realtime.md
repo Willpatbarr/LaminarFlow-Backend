@@ -318,6 +318,25 @@ through the comment endpoints and publishes `comment.updated` / `comment.deleted
 is non-null for a review request: remove by `id` from both lists on `comment.deleted`. A `comment.updated` carries `edited_at` (a body edit) but does
 not carry `reviewers` or `anchor_text`; keep what you hold. On doubt, re-list with `POST /review-requests/list`.
 
+## Attachment events (LFW-102)
+
+`attachment.created` and `attachment.deleted` carry `type`, `attachment_id`, `actor_id`, `at`,
+`attachment` - the attachment in exactly the shape of `AttachmentBody` (`POST /attachments`; on
+`attachment.deleted`, the attachment as it was) - and its owner as `ticket_id` or `document_id`
+(exactly one). `at` is the attachment's `created_at` on `created` and server time on `deleted`. They
+have **no** `version` and no `ticket` or `document`: the owner did not change. They reach whoever
+can see the owner, and need `ticket:read`.
+
+Apply one to the attachment list you hold for that owner: add `attachment` on `created` (skip it if
+its `id` is already there - your own upload arrives as an event too), remove by `attachment_id` on
+`deleted`. There is no ordering token; on doubt re-list with `POST /attachments/list`.
+
+`POST /attachments` and the MCP upload address (`prepare_attachment_upload`) publish
+`attachment.created`; `DELETE /attachments/{id}` publishes `attachment.deleted`. An upload replayed
+with its `Idempotency-Key`, and a refused write, publish nothing. Attachments of a ticket or document
+that is archived publish nothing: the owner's own `*.archived` event hides them. Older servers send
+neither event, so a client that may talk to one should still re-list when it opens an owner.
+
 ## Activity events (LAM-89)
 
 `activity.created` announces one entry of the activity log (`POST /activity/list`, [activity.md](activity.md)). It
@@ -355,5 +374,5 @@ lists or from `team.joined`.
 
 ## Not here yet
 
-No per-connection filtering (a project, a status), no events for resources other than tickets, statuses, boards, epics, sprints, milestones, labels, documents, document folders, comments, review requests and activity,
+No per-connection filtering (a project, a status), no events for resources other than tickets, statuses, boards, epics, sprints, milestones, labels, documents, document folders, comments, review requests, attachments and activity,
 no client-to-server messages, no resume. Each is additive.

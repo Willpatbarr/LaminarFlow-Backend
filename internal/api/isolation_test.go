@@ -947,6 +947,11 @@ func (w *isoWorld) everyEvent(t *testing.T) {
 	cm := isoID(t, do(http.MethodPost, V1+"/comments", map[string]any{"ticket_id": tk, "body": isoMark + " c"}), "comment")
 	do(http.MethodPut, V1+"/comments/"+cm, map[string]any{"body": isoMark + " c2"})
 	do(http.MethodDelete, V1+"/comments/"+cm, nil)
+	// attachment.* (LFW-102)
+	up := httptest.NewRecorder()
+	mux.ServeHTTP(up, upload{fields: ownedBy(tk), filename: "iso.png", contentType: "image/png", data: tinyPNG}.request(t, c))
+	at := isoID(t, ok(up, "POST /attachments"), "attachment")
+	do(http.MethodDelete, V1+"/attachments/"+at, nil)
 	// review_request.*
 	rr := isoID(t, do(http.MethodPost, V1+"/review-requests", map[string]any{"document_id": d, "region_start": 0, "region_end": 2,
 		"body": isoMark + " r", "reviewer_ids": []string{w.alice.AccountID}}), "review request")
