@@ -713,6 +713,43 @@ func TestADropAboveTheLowestPositionRenumbers(t *testing.T) {
 	}
 }
 
+// LBE-80. The highest position the column can store is accepted and one higher is a 422 at
+// the field, not a 500. A drop below a card already there, or to the end of the column,
+// renumbers, having no higher number to take.
+func TestADropBelowTheHighestPositionRenumbers(t *testing.T) {
+	f := newFeed(t)
+	todo := f.team(t).Statuses[0].ID
+	a := f.withStatus(t, "A", todo)
+	b := f.withStatus(t, "B", todo)
+	c := f.withStatus(t, "C", todo)
+
+	code, body := f.move(t, a.ID, map[string]any{"status_id": todo, "position": math.MaxInt32 + 1})
+	wantProblem(t, code, body, 422, "unprocessable_entity", "body.position")
+
+	highest := func() {
+		t.Helper()
+		if code, body := f.move(t, a.ID, map[string]any{"status_id": todo, "position": math.MaxInt32}); code != http.StatusOK {
+			t.Fatalf("highest position: status %d - %s", code, body)
+		}
+	}
+
+	highest()
+	if code, body := f.move(t, b.ID, map[string]any{"status_id": todo, "after_id": a.ID}); code != http.StatusOK {
+		t.Fatalf("drop below it: status %d - %s", code, body)
+	}
+	if got := f.column(t, todo); !slices.Equal(got, []string{"C", "A", "B"}) {
+		t.Errorf("column %v, want B at the bottom", got)
+	}
+
+	highest()
+	if code, body := f.move(t, c.ID, map[string]any{"status_id": todo}); code != http.StatusOK {
+		t.Fatalf("drop to the end: status %d - %s", code, body)
+	}
+	if got := f.column(t, todo); !slices.Equal(got, []string{"B", "A", "C"}) {
+		t.Errorf("column %v, want C at the bottom", got)
+	}
+}
+
 func TestAMoveChecksTheStatusTheScopeAndTheVersion(t *testing.T) {
 	f := newFeed(t)
 	todo := f.team(t).Statuses[0].ID

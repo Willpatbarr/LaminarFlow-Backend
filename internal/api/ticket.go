@@ -305,7 +305,7 @@ type moveTicketInput struct {
 	Preconditioned
 	Body struct {
 		StatusID string  `json:"status_id" required:"true" format:"uuid" doc:"The column the ticket lands in, as its status. Must be a status of the ticket's project's team, or status_not_found."`
-		Position *int    `json:"position,omitempty" minimum:"-2147483648" doc:"Written as given. Any position read from a ticket can be sent back, a negative one too. Prefer before_id or after_id, which pick a position between neighbours."`
+		Position *int    `json:"position,omitempty" minimum:"-2147483648" maximum:"2147483647" doc:"Written as given, from -2147483648 to 2147483647, the range ticket.position stores. Any position read from a ticket can be sent back, a negative one too. Prefer before_id or after_id, which pick a position between neighbours."`
 		BeforeID *string `json:"before_id,omitempty" format:"uuid" doc:"Land just above this ticket, which must be a live ticket in the target column."`
 		AfterID  *string `json:"after_id,omitempty" format:"uuid" doc:"Land just below this ticket, which must be a live ticket in the target column."`
 	}

@@ -3757,8 +3757,9 @@
             "type": "string"
           },
           "position": {
-            "description": "Written as given. Any position read from a ticket can be sent back, a negative one too. Prefer before_id or after_id, which pick a position between neighbours.",
+            "description": "Written as given, from -2147483648 to 2147483647, the range ticket.position stores. Any position read from a ticket can be sent back, a negative one too. Prefer before_id or after_id, which pick a position between neighbours.",
             "format": "int64",
+            "maximum": 2147483647,
             "minimum": -2147483648,
             "type": "integer"
           },

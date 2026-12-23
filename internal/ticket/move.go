@@ -197,16 +197,37 @@ func (s *Service) place(ctx context.Context, tx pgx.Tx, accountID, projectID str
 		return s.between(ctx, tx, accountID, projectID, p, *p.AfterID, false)
 	}
 
+	end, err := s.end(ctx, tx, projectID, p)
+	if err != nil || end+positionStep <= math.MaxInt32 {
+		return end + positionStep, nil, err
+	}
+
+	// The last card is at the highest number the column can store (LBE-80): renumber, then
+	// land below the new last card.
+	renumbered, err := s.renumber(ctx, tx, accountID, projectID, p)
+	if err != nil {
+		return 0, nil, err
+	}
+	if end, err = s.end(ctx, tx, projectID, p); err != nil {
+		return 0, nil, err
+	}
+
+	return end + positionStep, renumbered, nil
+}
+
+// end is the position of the last card in the target column, leaving out the ticket being
+// moved; 0 when the column is empty.
+func (s *Service) end(ctx context.Context, tx pgx.Tx, projectID string, p MoveParams) (int, error) {
 	var end int
 	if err := tx.QueryRow(ctx,
 		`SELECT coalesce(max(position), 0) FROM ticket
 		  WHERE project_id = $1::uuid AND status_id = $2::uuid AND archived_at IS NULL
 		    AND id <> $3::uuid`,
 		projectID, p.StatusID, p.ID).Scan(&end); err != nil {
-		return 0, nil, fmt.Errorf("ticket: move end: %w", err)
+		return 0, fmt.Errorf("ticket: move end: %w", err)
 	}
 
-	return end + positionStep, nil, nil
+	return end, nil
 }
 
 // between finds a number on the near side of the neighbour, strictly between it and the
@@ -252,8 +273,11 @@ func (s *Service) between(ctx context.Context, tx pgx.Tx, accountID, projectID s
 		}
 
 		switch {
+		// Likewise at the highest number there is no room below the last card (LBE-80).
 		case !hasOther && !before:
-			return nPos + positionStep, renumbered, nil
+			if nPos+positionStep <= math.MaxInt32 {
+				return nPos + positionStep, renumbered, nil
+			}
 
 		// Drops to the top go below 0, and the API takes such a position back (LBE-68). Only
 		// at the lowest number the column can store is there no room above the first card.
