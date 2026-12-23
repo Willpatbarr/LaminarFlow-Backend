@@ -154,12 +154,13 @@ func isoProbes() map[string]isoProbe {
 
 		"GET " + V1 + "/ping": {self: true, as: "anon"},
 
-		"POST " + V1 + "/projects":                  {body: map[string]any{"team_id": "{team}", "name": "x"}},
-		"POST " + V1 + "/projects/list":             {body: filterEq("team", "{team}")},
-		"DELETE " + V1 + "/projects/{project}":      {},
-		"GET " + V1 + "/projects/{project}":         {},
-		"PUT " + V1 + "/projects/{project}":         {body: map[string]any{"name": "x"}},
-		"POST " + V1 + "/projects/{project}/boards": {body: map[string]any{"name": "x"}},
+		"POST " + V1 + "/projects":                         {body: map[string]any{"team_id": "{team}", "name": "x"}},
+		"POST " + V1 + "/projects/list":                    {body: filterEq("team", "{team}")},
+		"DELETE " + V1 + "/projects/{project}":             {},
+		"GET " + V1 + "/projects/{project}":                {},
+		"GET " + V1 + "/projects/{project}/delete-preview": {},
+		"PUT " + V1 + "/projects/{project}":                {body: map[string]any{"name": "x"}},
+		"POST " + V1 + "/projects/{project}/boards":        {body: map[string]any{"name": "x"}},
 
 		"POST " + V1 + "/review-requests":         {body: map[string]any{"document_id": "{doc}", "region_start": 0, "region_end": 1, "body": "x", "reviewer_ids": []string{"{b_account}"}}},
 		"POST " + V1 + "/review-requests/list":    {body: filterEq("document_id", "{doc}")},

@@ -33,6 +33,7 @@ Scope column: the permission a token needs. `T` = `ticket:`, `A` = `aspect:`, `P
 | Read / replace a team's invite code, join a team by code (ADR 0009) | not yet in the UI | `GET /teams/{id}/invite-code`, `POST /teams/{id}/invite-code/replace`, `POST /teams/join` | **session only** (deliberate: a code grants a team) |
 | Create / rename project | `sync/store.ts`, `routes/project` | `POST /projects`, `PUT /projects/{id}` | P write |
 | List projects | `sync/entities/*` | `POST /projects/list`, `GET /projects/{id}` | P read |
+| Delete project (after its name is typed when it has tickets) | `features/teams/ProjectsSection.tsx` | `GET /projects/{id}/delete-preview`, `DELETE /projects/{id}` | P read / P write |
 | Add / rename / recolour / delete / reorder statuses | `sync/entities/status.ts` | `POST /teams/{id}/statuses`, `PUT` and `DELETE .../{status_id}`, `POST .../reorder` | M write |
 | List members (assignee picker) | `features/members` | `POST /members/list` | M read |
 | Create ticket (also "duplicate") | `sync/entities/ticket.ts` | `POST /tickets` (idem) | T write |
@@ -96,3 +97,5 @@ account delete) are all reachable by a token, so the API is a superset of the UI
    Naming something the caller cannot read is refused by the MCP tools and skipped over REST.
 8. **Deleting a project is for people**: `DELETE /projects/{id}` has no MCP tool. It takes every
    ticket with it and only a backup brings them back, so the app asks for the project's name first.
+   `GET /projects/{id}/delete-preview` (P read) counts what it would take, archived tickets apart
+   from live ones, so a client can tell a project with only archived tickets from an empty one.

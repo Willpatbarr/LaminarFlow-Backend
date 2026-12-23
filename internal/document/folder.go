@@ -8,8 +8,9 @@
 ║      ErrFolderCycle           error
 ║      ErrFolderNeedsProject    error
 ║      MaxFolderNameLength      const
+║      (*Service).ProjectCensus
 ╠═ reached from ════════════════════════════════════════════════════════════════════════
-║      internal/api  →  /api/v1/document-folders
+║      internal/api  →  /api/v1/document-folders · GET /api/v1/projects/{id}/delete-preview
 ╚═══════════════════════════════════════════════════════════════════════════════════════
 */
 
@@ -443,4 +444,25 @@ func (s *Service) ReleaseProject(ctx context.Context, tx pgx.Tx, projectID, team
 	rows.Close()
 
 	return out, search.ReleaseProject(ctx, tx, projectID, teamID)
+}
+
+// ProjectCensus counts what a project delete would do here: the documents ReleaseProject
+// would move to the team (archived ones too) and the folders the delete would take. Zeroes
+// for a project out of the caller's reach.
+func (s *Service) ProjectCensus(ctx context.Context, accountID, projectID string) (documents, folders int, err error) {
+	err = s.pool.QueryRow(ctx,
+		`SELECT (SELECT count(*) FROM document d WHERE d.project_id = pr.id),
+		        (SELECT count(*) FROM document_folder f WHERE f.project_id = pr.id)
+		   FROM project pr
+		   JOIN team tm ON tm.id = pr.team_id
+		   AND `+account.InTeam("tm.id", "$2::uuid")+`
+		  WHERE pr.id = $1::uuid`, projectID, accountID).Scan(&documents, &folders)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, 0, nil
+	}
+	if err != nil {
+		return 0, 0, fmt.Errorf("document: project census: %w", err)
+	}
+
+	return documents, folders, nil
 }
