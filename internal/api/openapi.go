@@ -147,7 +147,7 @@ func NewHumaAPI(mux *http.ServeMux, authSvc *auth.Service, ticketSvc *ticket.Ser
 		documents: documentSvc, epics: epicSvc, milestones: milestoneSvc, views: savedViewSvc, dashboards: ao.dashboards,
 		feed: ticketFeed{hub: hub, projects: projSvc},
 	})
-	registerSavedViews(api, savedViewSvc, ao.idem)
+	registerSavedViews(api, savedViewSvc, ao.idem, ticketFeed{hub: hub, projects: projSvc})
 	registerSearch(api, searchSvc)
 
 	registerPing(api)

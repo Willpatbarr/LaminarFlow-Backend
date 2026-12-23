@@ -9720,7 +9720,7 @@
     },
     "/api/v1/saved-views/{id}": {
       "delete": {
-        "description": "Owner only, with the same exception for a team's own view as update-saved-view. Nothing else is touched: a view holds no tickets.",
+        "description": "Owner only, with the same exception for a team's own view as update-saved-view. Nothing else is touched: a view holds no tickets. Announced as `saved_view.deleted` on the live feed.",
         "operationId": "delete-saved-view",
         "parameters": [
           {
@@ -9789,7 +9789,7 @@
         "summary": "Fetch one saved view"
       },
       "put": {
-        "description": "Owner only: a shared view the caller does not own is 403 `saved_view_not_owner`. A view with no owner (`owner_account_id` null) is the team's own, and any member may edit it, but it cannot be made private. Each member is optional; an omitted one is left alone, and a `config` replaces the old one whole. `layout: list` on a board view clears its `board_id`; `layout: board` on a list view is refused, since this body cannot name a board. A config that does not compile is 422 `filter_invalid` located at `body.config...`.",
+        "description": "Owner only: a shared view the caller does not own is 403 `saved_view_not_owner`. A view with no owner (`owner_account_id` null) is the team's own, and any member may edit it, but it cannot be made private. Each member is optional; an omitted one is left alone, and a `config` replaces the old one whole. `layout: list` on a board view clears its `board_id`; `layout: board` on a list view is refused, since this body cannot name a board. A config that does not compile is 422 `filter_invalid` located at `body.config...`. Announced as `saved_view.updated` on the live feed, to the team for a shared view and to the owner for a private one (docs/realtime.md).",
         "operationId": "update-saved-view",
         "parameters": [
           {

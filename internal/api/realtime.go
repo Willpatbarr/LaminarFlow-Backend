@@ -121,6 +121,11 @@ var eventPermission = map[string]auth.Permission{
 	realtime.AttachmentCreated: auth.TicketRead,
 	realtime.AttachmentDeleted: auth.TicketRead,
 
+	// LFS-77. Saved views are listed with ticket:read.
+	realtime.SavedViewCreated: auth.TicketRead,
+	realtime.SavedViewUpdated: auth.TicketRead,
+	realtime.SavedViewDeleted: auth.TicketRead,
+
 	realtime.DashboardUpdated: auth.TicketRead,
 
 	// ADR 0009. The account's own news; a token that may list teams may be told to re-list.
@@ -196,6 +201,12 @@ var eventAudience = map[string]func(realtime.Event) account.Scope{
 	realtime.AttachmentCreated: audByParent,
 	realtime.AttachmentDeleted: audByParent,
 
+	// A shared view is the team's; a private one goes to its owner through PublishTo and
+	// names nobody here, so one published workspace-wide by mistake reaches nobody.
+	realtime.SavedViewCreated: audSavedView,
+	realtime.SavedViewUpdated: audSavedView,
+	realtime.SavedViewDeleted: audSavedView,
+
 	realtime.DashboardUpdated: audNobody,
 	realtime.TeamJoined:       audNobody,
 }
@@ -212,6 +223,15 @@ func audByTicketAndDocument(ev realtime.Event) account.Scope {
 	}
 
 	return account.Scope{TicketID: ev.TicketID, DocumentID: ev.DocumentID}
+}
+
+// audSavedView is the team of a shared view, and nobody for a private one (LFS-77).
+func audSavedView(ev realtime.Event) account.Scope {
+	if v, ok := ev.SavedView.(savedViewBody); ok && v.IsShared {
+		return account.Scope{TeamID: ev.TeamID}
+	}
+
+	return account.Scope{}
 }
 
 // audByParent is a comment's, an activity entry's or an attachment's ticket or document, exactly one.

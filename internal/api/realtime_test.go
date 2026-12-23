@@ -554,6 +554,9 @@ type eventWire struct {
 	AttachmentID string         `json:"attachment_id"`
 	Attachment   map[string]any `json:"attachment"`
 
+	SavedViewID string         `json:"saved_view_id"`
+	SavedView   map[string]any `json:"saved_view"`
+
 	Dashboard map[string]any `json:"dashboard"`
 }
 

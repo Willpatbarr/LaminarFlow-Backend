@@ -176,6 +176,8 @@ func TestEveryEventTypeHasAnAudience(t *testing.T) {
 			{Type: typ, TeamID: "t", ProjectID: "p", TicketID: "k", DocumentID: "d"},
 			{Type: typ, TeamID: "t", ProjectID: "p", TicketID: "k"},
 			{Type: typ, TeamID: "t", ProjectID: "p", DocumentID: "d"},
+			// A saved view names its team only when it is shared (LFS-77).
+			{Type: typ, TeamID: "t", SavedView: savedViewBody{IsShared: true}},
 		} {
 			named = named || !scope(ev).IsZero()
 		}

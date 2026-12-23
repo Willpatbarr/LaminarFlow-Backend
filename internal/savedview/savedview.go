@@ -159,6 +159,9 @@ type View struct {
 	IsShared       bool
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
+
+	// WorkspaceID is the team's workspace, for announcing a write on the live feed (LFS-77).
+	WorkspaceID string
 }
 
 // CreateParams is a new view. A nil Config is an empty one.
@@ -212,7 +215,8 @@ var reach = account.InTeam("sv.team_id", "$ACCOUNT::uuid")
 var visible = reach + ` AND (sv.is_shared OR sv.owner_account_id = $ACCOUNT::uuid)`
 
 const columns = `sv.id::text, sv.team_id::text, sv.project_id::text, sv.board_id::text,
-	sv.owner_account_id::text, sv.name, sv.layout, sv.config, sv.is_shared, sv.created_at, sv.updated_at`
+	sv.owner_account_id::text, sv.name, sv.layout, sv.config, sv.is_shared, sv.created_at, sv.updated_at,
+	(SELECT t.workspace_id::text FROM team t WHERE t.id = sv.team_id)`
 
 func expand(query, accountPlaceholder string) string {
 	return strings.ReplaceAll(query, "$ACCOUNT", accountPlaceholder)
@@ -220,7 +224,7 @@ func expand(query, accountPlaceholder string) string {
 
 func scanDest(v *View, raw *[]byte) []any {
 	return []any{&v.ID, &v.TeamID, &v.ProjectID, &v.BoardID, &v.OwnerAccountID, &v.Name, &v.Layout,
-		raw, &v.IsShared, &v.CreatedAt, &v.UpdatedAt}
+		raw, &v.IsShared, &v.CreatedAt, &v.UpdatedAt, &v.WorkspaceID}
 }
 
 func decodeConfig(v *View, raw []byte) error {
@@ -688,25 +692,27 @@ func (s *Service) Update(ctx context.Context, accountID, id string, p Patch) (Vi
 	return v, decodeConfig(&v, out)
 }
 
-// Delete removes a view the caller owns (or, for a team's own view, any member).
-func (s *Service) Delete(ctx context.Context, accountID, id string) error {
+// Delete removes a view the caller owns (or, for a team's own view, any member), and
+// returns it as it was, for announcing the delete (LFS-77).
+func (s *Service) Delete(ctx context.Context, accountID, id string) (View, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("savedview: begin: %w", err)
+		return View{}, fmt.Errorf("savedview: begin: %w", err)
 	}
 	defer tx.Rollback(ctx)
 
-	if _, err := lock(ctx, tx, accountID, id); err != nil {
-		return err
+	v, err := lock(ctx, tx, accountID, id)
+	if err != nil {
+		return View{}, err
 	}
 
 	if _, err := tx.Exec(ctx, `DELETE FROM saved_view WHERE id = $1::uuid`, id); err != nil {
-		return fmt.Errorf("savedview: delete: %w", err)
+		return View{}, fmt.Errorf("savedview: delete: %w", err)
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("savedview: commit: %w", err)
+		return View{}, fmt.Errorf("savedview: commit: %w", err)
 	}
 
-	return nil
+	return v, nil
 }

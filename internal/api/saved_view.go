@@ -20,6 +20,7 @@ import (
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/auth"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/filter"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/idempotency"
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/realtime"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/savedview"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -153,7 +154,34 @@ func savedViewError(err error) error {
 │      →  POST /api/v1/saved-views/list
 */
 
-func registerSavedViews(api huma.API, svc *savedview.Service, idem *idempotency.Store) {
+// publishSavedView announces a saved view write (LFS-77): a shared view to everyone who can
+// reach its team, a private one to its owner's connections only. After the commit,
+// best-effort, as the other events are.
+func (f ticketFeed) publishSavedView(kind, actorID string, v savedview.View) {
+	if f.hub == nil {
+		return
+	}
+
+	e := realtime.Event{
+		Type:        kind,
+		ActorID:     actorID,
+		At:          v.UpdatedAt.UTC(),
+		TeamID:      v.TeamID,
+		SavedViewID: v.ID,
+		SavedView:   asSavedViewBody(v),
+	}
+	if kind == realtime.SavedViewDeleted {
+		e.At = time.Now().UTC()
+	}
+
+	if v.IsShared {
+		f.hub.Publish(v.WorkspaceID, e)
+	} else if v.OwnerAccountID != nil {
+		f.hub.PublishTo(v.WorkspaceID, *v.OwnerAccountID, e)
+	}
+}
+
+func registerSavedViews(api huma.API, svc *savedview.Service, idem *idempotency.Store, feed ticketFeed) {
 
 	huma.Register(api, huma.Operation{
 		OperationID: "create-saved-view",
@@ -178,6 +206,9 @@ func registerSavedViews(api huma.API, svc *savedview.Service, idem *idempotency.
 			func(ctx context.Context, id string) (savedview.View, error) { return svc.Get(ctx, me.AccountID, id) })
 		if err != nil {
 			return nil, savedViewError(err)
+		}
+		if !replayed {
+			feed.publishSavedView(realtime.SavedViewCreated, me.AccountID, v)
 		}
 
 		return created(in.key(), replayed, asSavedViewBody(v)), nil
@@ -246,10 +277,14 @@ func registerSavedViews(api huma.API, svc *savedview.Service, idem *idempotency.
 		Description: "Owner only: a shared view the caller does not own is 403 `saved_view_not_owner`. A view with no owner (`owner_account_id` null) is the team's own, " +
 			"and any member may edit it, but it cannot be made private. Each member is optional; an omitted one is left alone, and a `config` replaces the old one whole. " +
 			"`layout: list` on a board view clears its `board_id`; `layout: board` on a list view is refused, since this body cannot name a board. " +
-			"A config that does not compile is 422 `filter_invalid` located at `body.config...`.",
+			"A config that does not compile is 422 `filter_invalid` located at `body.config...`. " +
+			"Announced as `saved_view.updated` on the live feed, to the team for a shared view and to the owner for a private one (docs/realtime.md).",
 		Metadata: needs(auth.TicketWrite),
 	}, func(ctx context.Context, in *updateSavedViewInput) (*savedViewOutput, error) {
 		me, _ := auth.FromContext(ctx)
+
+		// Read first only to know whether the team could see it before (LFS-77).
+		before, beforeErr := svc.Get(ctx, me.AccountID, in.ID)
 
 		v, err := svc.Update(ctx, me.AccountID, in.ID, savedview.Patch{
 			Name: in.Body.Name, Layout: in.Body.Layout, Config: in.Body.Config, IsShared: in.Body.IsShared,
@@ -257,6 +292,11 @@ func registerSavedViews(api huma.API, svc *savedview.Service, idem *idempotency.
 		if err != nil {
 			return nil, savedViewError(err)
 		}
+		if beforeErr == nil && before.IsShared && !v.IsShared {
+			// Made private: gone for the team, changed for its owner.
+			feed.publishSavedView(realtime.SavedViewDeleted, me.AccountID, before)
+		}
+		feed.publishSavedView(realtime.SavedViewUpdated, me.AccountID, v)
 
 		return &savedViewOutput{Body: asSavedViewBody(v)}, nil
 	})
@@ -266,14 +306,16 @@ func registerSavedViews(api huma.API, svc *savedview.Service, idem *idempotency.
 		Method:      http.MethodDelete,
 		Path:        V1 + "/saved-views/{id}",
 		Summary:     "Delete a saved view",
-		Description: "Owner only, with the same exception for a team's own view as update-saved-view. Nothing else is touched: a view holds no tickets.",
+		Description: "Owner only, with the same exception for a team's own view as update-saved-view. Nothing else is touched: a view holds no tickets. Announced as `saved_view.deleted` on the live feed.",
 		Metadata:    needs(auth.TicketWrite),
 	}, func(ctx context.Context, in *savedViewInput) (*struct{}, error) {
 		me, _ := auth.FromContext(ctx)
 
-		if err := svc.Delete(ctx, me.AccountID, in.ID); err != nil {
+		v, err := svc.Delete(ctx, me.AccountID, in.ID)
+		if err != nil {
 			return nil, savedViewError(err)
 		}
+		feed.publishSavedView(realtime.SavedViewDeleted, me.AccountID, v)
 
 		return nil, nil
 	})
