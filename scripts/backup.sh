@@ -22,6 +22,12 @@
 # Heavy parts run at nice 19. The files folder is owned by uid 65532 with mode 700, so it
 # is read through a throwaway container rather than as the host user (no sudo needed).
 #
+# One backup at a time per BACKUP_DIR: a run that finds another one still going (cron and
+# a manual run, say) prints "another backup is running" and exits 1 without writing
+# anything. The lock is flock on $BACKUP_DIR/.backup.lock, or a .backup.lock.d folder
+# where flock is missing (macOS). Two runs in the same second get different names: the
+# later one gets a _02, _03, ... suffix.
+#
 # Keeps the newest KEEP archives (default 14) and removes older ones, only after this one
 # succeeded. Restore with restore.sh.
 
@@ -57,8 +63,6 @@ esac
 BACKUP_DIR="${BACKUP_DIR:-$DIR/backups}"
 KEEP="${KEEP:-14}"
 HELPER_IMAGE="${HELPER_IMAGE:-postgres:17}"
-STAMP=$(date -u +%Y%m%dT%H%M%SZ)
-OUT="$BACKUP_DIR/laminarflow-backup-$STAMP.tar.gz"
 
 sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
 dc() { docker compose "$@"; }
@@ -67,8 +71,32 @@ dbexec() { dc exec -T db sh -c "$1"; }
 
 umask 077
 mkdir -p "$BACKUP_DIR"
+
+# --- one run at a time ------------------------------------------------------------
+busy() { echo "another backup is running in $BACKUP_DIR; not starting a second one" >&2; exit 1; }
+LOCKDIR=
+if command -v flock >/dev/null 2>&1; then
+    # Held until this shell exits. Not backups/.lock, which the documented cron line's own
+    # flock may already hold.
+    exec 9>"$BACKUP_DIR/.backup.lock"
+    flock -n 9 || busy
+else
+    mkdir "$BACKUP_DIR/.backup.lock.d" 2>/dev/null || busy
+    LOCKDIR="$BACKUP_DIR/.backup.lock.d"
+fi
+W=
+trap 'rm -rf "$W" ${LOCKDIR:+"$LOCKDIR"}' EXIT
+trap 'exit 1' INT TERM
 W=$(mktemp -d "$BACKUP_DIR/.work-XXXXXX")
-trap 'rm -rf "$W"' EXIT INT TERM
+
+# A name no earlier run used: runs in the same second get _02, _03, ...
+STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+OUT="$BACKUP_DIR/laminarflow-backup-$STAMP.tar.gz"
+n=1
+while [ -e "$OUT" ] || [ -e "$OUT.partial" ]; do
+    n=$((n+1))
+    OUT="$BACKUP_DIR/laminarflow-backup-${STAMP}_$(printf %02d "$n").tar.gz"
+done
 
 dbexec 'pg_isready -q -U "$POSTGRES_USER" -d "$POSTGRES_DB"' || { echo "database is not running (docker compose up -d db)" >&2; exit 1; }
 
@@ -111,7 +139,7 @@ nice -n 19 tar -C "$W" -cf - db.dump files.tar MANIFEST | nice -n 19 gzip > "$OU
 mv "$OUT.partial" "$OUT"
 
 # Retention: newest KEEP stay. Only our own dated archives are ever considered.
-ls -1 "$BACKUP_DIR"/laminarflow-backup-*.tar.gz 2>/dev/null | sort -r | awk -v k="$KEEP" 'NR>k' | while read -r old; do
+ls -1 "$BACKUP_DIR"/laminarflow-backup-*.tar.gz 2>/dev/null | LC_ALL=C sort -r | awk -v k="$KEEP" 'NR>k' | while read -r old; do
     rm -f -- "$old"
     echo "removed old backup $old"
 done

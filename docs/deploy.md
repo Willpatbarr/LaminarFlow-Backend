@@ -123,13 +123,21 @@ and `MANIFEST` (schema version, attachment row and file counts, sha256 of both).
 keeps running; nothing is stopped. The dump is one snapshot and the folder is copied after
 it. Files are written once under a uuid and a row only appears after its file, so every
 file a dumped row names is already there. The script warns if a row has no file. The
-newest `KEEP` (default 14) archives are kept. Heavy steps run at `nice -n 19`; the folder
+newest `KEEP` (default 14) archives are kept. One backup runs at a time per backups folder:
+a second run started while one is going (cron plus a manual pre-upgrade run) prints
+"another backup is running" and exits 1 without writing anything (`flock` on
+`backups/.backup.lock`, or a `.backup.lock.d` folder where `flock` is missing). A run
+started in the same second as the previous one gets a `_02`, `_03`, ... suffix instead of
+overwriting it. Heavy steps run at `nice -n 19`; the folder
 is owned by uid 65532 with mode 700, so it is read through a throwaway `postgres:17`
 container, no root needed.
 
 **Nightly, on the home server** (user crontab, no root; `crontab -e` as `willbarr`):
 
-    15 3 * * * cd $HOME/laminarflow && nice -n 19 flock -n backups/.lock ./backup.sh >> backups/backup.log 2>&1
+    15 3 * * * cd $HOME/laminarflow && nice -n 19 ./backup.sh >> backups/backup.log 2>&1
+
+The script takes its own lock, so no `flock` wrapper is needed; an older entry that still
+wraps it in `flock -n backups/.lock` keeps working (a different lock file).
 
 Archives land in `~/laminarflow/backups/`, **on the same disk as the data**. That protects
 against a bad upgrade or a deleted record, not against the disk dying: copy them off the
