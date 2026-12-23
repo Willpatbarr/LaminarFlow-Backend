@@ -3,8 +3,9 @@
 ║  project · deleting one, for good
 ╠═ declares ════════════════════════════════════════════════════════════════════════════
 ║      (*Service).Delete
+║      (*Service).DeletePreview · DeletePreview
 ╠═ reached from ════════════════════════════════════════════════════════════════════════
-║      internal/api  →  DELETE /api/v1/projects/{id}
+║      internal/api  →  DELETE /api/v1/projects/{id} · GET /api/v1/projects/{id}/delete-preview
 ╚═══════════════════════════════════════════════════════════════════════════════════════
 */
 
@@ -85,4 +86,52 @@ func (s *Service) Delete(ctx context.Context, accountID, id string, before ...fu
 	}
 
 	return pr, nil
+}
+
+// DeletePreview is what Delete would take of this package's neighbours: the rows hanging off
+// the project by the CASCADEs Delete relies on. Tickets, documents and folders are counted by
+// their own packages (ticket.Census, document.ProjectCensus), which alone may read them.
+type DeletePreview struct {
+	Epics      int
+	Sprints    int
+	Milestones int
+	Boards     int
+	SavedViews int
+}
+
+/*
+┌─ project ───────────────────────────────────────
+│  what deleting a project the caller may see would take, without deleting it
+├─ in ────────────────────────────────────────────
+│      ctx          context.Context
+│      accountID    string
+│      id           string
+├─ out ───────────────────────────────────────────
+│      DeletePreview             counts, archived rows included
+│      error                     ErrNotFound
+*/
+
+func (s *Service) DeletePreview(ctx context.Context, accountID, id string) (DeletePreview, error) {
+	var d DeletePreview
+
+	err := s.pool.QueryRow(ctx,
+		`SELECT (SELECT count(*) FROM epic WHERE project_id = p.id),
+		        (SELECT count(*) FROM sprint WHERE project_id = p.id),
+		        (SELECT count(*) FROM milestone WHERE project_id = p.id),
+		        (SELECT count(*) FROM board WHERE project_id = p.id),
+		        (SELECT count(*) FROM saved_view WHERE project_id = p.id)
+		   FROM project p
+		   JOIN team tm ON tm.id = p.team_id
+		   AND `+account.InTeam("tm.id", "$2::uuid")+`
+		  WHERE p.id = $1::uuid`,
+		id, accountID,
+	).Scan(&d.Epics, &d.Sprints, &d.Milestones, &d.Boards, &d.SavedViews)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return DeletePreview{}, ErrNotFound
+	}
+	if err != nil {
+		return DeletePreview{}, fmt.Errorf("project: delete preview: %w", err)
+	}
+
+	return d, nil
 }

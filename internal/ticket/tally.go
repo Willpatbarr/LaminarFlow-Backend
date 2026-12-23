@@ -1,10 +1,11 @@
 /*
 ╔═ tally.go ════════════════════════════════════════════════════════════════════════════
-║  ticket · how many live tickets a project has, by status and milestone
+║  ticket · how many tickets a project has, by status and milestone, and archived
 ╠═ declares ════════════════════════════════════════════════════════════════════════════
 ║      Tally    struct
+║      (*Service).Census
 ╠═ reached from ════════════════════════════════════════════════════════════════════════
-║      internal/api  →  the MCP dashboard tools
+║      internal/api  →  the MCP dashboard tools · GET /api/v1/projects/{id}/delete-preview
 ╚═══════════════════════════════════════════════════════════════════════════════════════
 */
 
@@ -49,4 +50,20 @@ func (s *Service) Tally(ctx context.Context, accountID, projectID string) ([]Tal
 	}
 
 	return out, nil
+}
+
+// Census counts a project's tickets, live and archived, for a delete that would take both
+// (GET /projects/{id}/delete-preview). Archived ones are counted only here: no list shows
+// them, which is why a project of archived tickets alone looked empty. Zeroes for a project
+// out of the caller's reach.
+func (s *Service) Census(ctx context.Context, accountID, projectID string) (live, archived int, err error) {
+	err = s.pool.QueryRow(ctx, expand(
+		`SELECT count(*) FILTER (WHERE `+liveOnly+`), count(*) FILTER (WHERE NOT (`+liveOnly+`))
+		   FROM ticket t
+		  WHERE t.project_id = $1::uuid AND `+callerCanReach, "$2"), projectID, accountID).Scan(&live, &archived)
+	if err != nil {
+		return 0, 0, fmt.Errorf("ticket: census: %w", err)
+	}
+
+	return live, archived, nil
 }
