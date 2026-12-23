@@ -87,6 +87,10 @@ func TestMCPFoldersUploadsAndReviews(t *testing.T) {
 		*up.CreatedBy != f.will.AccountID || up.Markdown != "![timeline.png]("+V1+"/attachments/"+up.ID+")" {
 		t.Errorf("uploaded = %+v", up)
 	}
+	// LFW-102. The upload is announced like a REST one.
+	if ev := readEvent(t, watcher); ev.Type != "attachment.created" || ev.AttachmentID != up.ID || ev.DocumentID != doc.ID {
+		t.Errorf("after the upload the feed said %+v", ev)
+	}
 
 	// Once only.
 	if resp, raw = put(prep.UploadURL, tinyPNG); resp.StatusCode != http.StatusNotFound || !strings.Contains(string(raw), CodeUploadNotFound) {

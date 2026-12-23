@@ -404,6 +404,7 @@ func attachmentUploadHandler(d *mcpDeps) http.Handler {
 			writeStatusError(w, attachmentError(d.attachments, err))
 			return
 		}
+		d.feed.publishAttachment(realtime.AttachmentCreated, g.accountID, a)
 
 		body := uploadedBody{attachmentBody: asAttachmentBody(a)}
 		if strings.HasPrefix(a.ContentType, "image/") {

@@ -112,6 +112,10 @@ const (
 	// LAM-89. An activity event carries the log entry in `activity`; see Event.
 	ActivityCreated = "activity.created"
 
+	// LFW-102. An attachment event carries the attachment in `attachment`; see Event.
+	AttachmentCreated = "attachment.created"
+	AttachmentDeleted = "attachment.deleted"
+
 	// A dashboard event carries the dashboard in `dashboard`, and goes only to its owner's
 	// connections (PublishTo); see Event.
 	DashboardUpdated = "dashboard.updated"
@@ -244,6 +248,13 @@ type Event struct {
 	// activity.updated or activity.deleted; entries vanish only with their ticket or document.
 	ActivityID string `json:"activity_id,omitempty"`
 	Activity   any    `json:"activity,omitempty"`
+
+	// LFW-102. attachment.created and attachment.deleted carry AttachmentID and Attachment, the
+	// REST AttachmentBody whole (as it was, on attachment.deleted), and the attachment's owner
+	// in TicketID or DocumentID (exactly one). No Version: an attachment has none, and is never
+	// edited, so a client adds on created and removes on deleted.
+	AttachmentID string `json:"attachment_id,omitempty"`
+	Attachment   any    `json:"attachment,omitempty"`
 
 	// dashboard.updated carries Dashboard, the REST DashboardBody whole, and Version (above):
 	// a client applies it only if it is newer than its copy. A dashboard is one account's, so

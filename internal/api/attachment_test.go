@@ -496,3 +496,58 @@ func TestANonMultipartUploadIsRefused(t *testing.T) {
 		t.Errorf("json upload = %d, want 415", rec.Code)
 	}
 }
+
+// LFW-102. An upload and a delete are announced to whoever can see the owner, with the
+// attachment whole; a replayed upload is not announced again.
+func TestUploadsAndDeletesAreAnnounced(t *testing.T) {
+	f := newFeed(t)
+	tk := f.ticketWith(t, "Screenshot", "")
+	watcher := f.open(t, f.cookie(f.sarahC))
+
+	nextOf := func(kind string) eventWire {
+		t.Helper()
+		for {
+			if ev := readEvent(t, watcher); ev.Type == kind {
+				return ev
+			}
+		}
+	}
+
+	a := f.attach(t, f.willC, upload{fields: ownedBy(tk.ID), filename: "shot.png", contentType: "image/png", data: tinyPNG})
+	ev := nextOf("attachment.created")
+	if ev.AttachmentID != a.ID || ev.TicketID != tk.ID || ev.DocumentID != "" || ev.ActorID != f.will.AccountID ||
+		ev.Attachment["id"] != a.ID || ev.Attachment["filename"] != "shot.png" || ev.Attachment["url"] != V1+"/attachments/"+a.ID {
+		t.Errorf("created = %+v", ev)
+	}
+
+	if rec := call(t, f.mux, http.MethodDelete, V1+"/attachments/"+a.ID, nil, f.willC); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete: %d %.300s", rec.Code, rec.Body)
+	}
+	ev = nextOf("attachment.deleted")
+	if ev.AttachmentID != a.ID || ev.TicketID != tk.ID || ev.Attachment["filename"] != "shot.png" {
+		t.Errorf("deleted = %+v", ev)
+	}
+
+	// On a document, the owner is document_id.
+	doc := f.document(t, f.willC, map[string]any{"title": "Spec", "project_id": f.project.ID})
+	d := f.attach(t, f.willC, upload{fields: [][2]string{{"document_id", doc.ID}}, filename: "notes.txt", contentType: "text/plain", data: []byte("hi")})
+	ev = nextOf("attachment.created")
+	if ev.AttachmentID != d.ID || ev.DocumentID != doc.ID || ev.TicketID != "" {
+		t.Errorf("document created = %+v", ev)
+	}
+
+	// The same Idempotency-Key twice is one file and one event: the next attachment event is
+	// the second upload's, not a replay of the first.
+	u := upload{fields: ownedBy(tk.ID), filename: "a.png", contentType: "image/png", data: tinyPNG}
+	if rec := f.upload(t, f.willC, u, "Idempotency-Key", "k-102"); rec.Code != http.StatusOK {
+		t.Fatalf("keyed upload: %d", rec.Code)
+	}
+	first := nextOf("attachment.created")
+	if rec := f.upload(t, f.willC, u, "Idempotency-Key", "k-102"); rec.Code != http.StatusOK {
+		t.Fatalf("replayed upload: %d", rec.Code)
+	}
+	other := f.attach(t, f.willC, upload{fields: ownedBy(tk.ID), filename: "b.png", contentType: "image/png", data: tinyPNG})
+	if next := nextOf("attachment.created"); next.AttachmentID != other.ID || next.AttachmentID == first.AttachmentID {
+		t.Errorf("after a replay the next attachment.created is %s, want %s", next.AttachmentID, other.ID)
+	}
+}

@@ -30,6 +30,7 @@ import (
 
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/attachment"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/auth"
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/realtime"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/storage"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -289,12 +290,41 @@ func contentDisposition(inline bool, name string) string {
 	return kind + `; filename="` + fallback.String() + `"; filename*=UTF-8''` + encoded.String()
 }
 
+// publishAttachment announces an upload or a delete (LFW-102): attachment.created or
+// attachment.deleted (the attachment as it was), with its owner as ticket_id or document_id.
+// After the write, best-effort, as the other events are.
+func (f ticketFeed) publishAttachment(kind, actorID string, a attachment.Attachment) {
+	if f.hub == nil {
+		return
+	}
+
+	e := realtime.Event{
+		Type:         kind,
+		ActorID:      actorID,
+		At:           a.CreatedAt.UTC(),
+		AttachmentID: a.ID,
+		Attachment:   asAttachmentBody(a),
+	}
+	if a.TicketID != nil {
+		e.TicketID = *a.TicketID
+	}
+	if a.DocumentID != nil {
+		e.DocumentID = *a.DocumentID
+	}
+	if kind == realtime.AttachmentDeleted {
+		e.At = time.Now().UTC()
+	}
+
+	f.hub.Publish(a.WorkspaceID, e)
+}
+
 /*
 ┌─ api ───────────────────────────────────────────
 │  registers the attachment operations
 ├─ in ────────────────────────────────────────────
 │      api    huma.API
 │      svc    *attachment.Service    nil only for cmd/openapi
+│      feed   ticketFeed             publishes each upload and delete
 ├─ example ───────────────────────────────────────
 │      →  POST /api/v1/attachments, GET /api/v1/attachments/{id}
 */
@@ -303,7 +333,7 @@ func contentDisposition(inline bool, name string) string {
 // ticket:write, as comments do (documents already sit under the ticket scopes), so a
 // script that may edit tickets may attach files to them. A file is only reachable by
 // someone who can see its ticket or document.
-func registerAttachments(api huma.API, svc *attachment.Service) {
+func registerAttachments(api huma.API, svc *attachment.Service, feed ticketFeed) {
 	registry := api.OpenAPI().Components.Schemas
 	problem := func(t reflect.Type, name string) map[string]*huma.MediaType {
 		return map[string]*huma.MediaType{"application/problem+json": {Schema: registry.Schema(t, true, name)}}
@@ -320,6 +350,7 @@ func registerAttachments(api huma.API, svc *attachment.Service) {
 			"The type is decided from the file's first bytes, not from the `Content-Type` the client put on the part, which only breaks ties between kinds of text and Office files. Stored types: png, jpeg, gif and webp images; pdf; plain text, csv, markdown and json; zip and gzip; Word, Excel and PowerPoint (.docx, .xlsx, .pptx); and application/octet-stream for other binary data. Anything else - HTML, SVG, XML, script, audio, video - is `415 attachment_type_not_allowed`. An empty file is a 422 at `body.file`.\n\n" +
 			"`filename` is sanitised (directory part and control characters removed, 255 bytes at most) and used only to name the download. `%22`, `%0A` and `%0D` in it are read as the double quote, line feed and carriage return that browsers send that way; no other `%` sequence is decoded. It is never part of a path on disk.\n\n" +
 			"Send `Idempotency-Key` to make the upload safe to retry after a lost response: the first request with a key stores the file and answers `Idempotent-Replayed: false`; any later request with the same key from the same account stores nothing, does not read its body and answers `Idempotent-Replayed: true` with the original attachment, same status 200.\n\n" +
+			"Announced as `attachment.created` on the live feed (docs/realtime.md); a replay is not announced again.\n\n" +
 			"Needs a session or a token with the `ticket:write` scope.",
 		Metadata: needs(auth.TicketWrite),
 		Responses: map[string]*huma.Response{
@@ -333,6 +364,9 @@ func registerAttachments(api huma.API, svc *attachment.Service) {
 		a, replayed, err := readUpload(ctx, svc, me.AccountID, in)
 		if err != nil {
 			return nil, attachmentError(svc, err)
+		}
+		if !replayed {
+			feed.publishAttachment(realtime.AttachmentCreated, me.AccountID, a)
 		}
 
 		out := &createAttachmentOutput{Body: asAttachmentBody(a)}
@@ -423,14 +457,16 @@ func registerAttachments(api huma.API, svc *attachment.Service) {
 		Method:      http.MethodDelete,
 		Path:        V1 + "/attachments/{id}",
 		Summary:     "Delete an attachment",
-		Description: "Removes the record, then the file. A file already missing from storage does not stop the record going. Any member who can see the ticket or document may delete its attachments. Needs a session or a token with the `ticket:write` scope.",
+		Description: "Removes the record, then the file. A file already missing from storage does not stop the record going. Any member who can see the ticket or document may delete its attachments. Announced as `attachment.deleted` on the live feed. Needs a session or a token with the `ticket:write` scope.",
 		Metadata:    needs(auth.TicketWrite),
 	}, func(ctx context.Context, in *attachmentPath) (*struct{}, error) {
 		me, _ := auth.FromContext(ctx)
 
-		if _, err := svc.Delete(ctx, me.AccountID, in.ID); err != nil {
+		a, err := svc.Delete(ctx, me.AccountID, in.ID)
+		if err != nil {
 			return nil, attachmentError(svc, err)
 		}
+		feed.publishAttachment(realtime.AttachmentDeleted, me.AccountID, a)
 
 		return nil, nil
 	})
