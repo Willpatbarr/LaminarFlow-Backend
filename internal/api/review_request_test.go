@@ -1019,3 +1019,27 @@ func TestAnEditAboveAReviewMovesItsAnchorAndKeepsTheApproval(t *testing.T) {
 		t.Errorf("after a rewrite = %+v, want pending, stale", got)
 	}
 }
+
+// LFW-100 review. Rewriting approved words that are quoted elsewhere in the field sends the
+// approval back to pending; the range does not jump to the quote.
+func TestRewritingApprovedWordsWithACopyElsewhereGoesStale(t *testing.T) {
+	f := newFeed(t)
+	doc := f.document(t, f.willC, map[string]any{"title": "Notes", "project_id": f.project.ID,
+		"body": map[string]string{"content": "Ship on Monday.\n\nWe said: Ship on Monday."}})
+	normal := documentWire{ID: doc.ID, Type: "normal"}
+	r := f.review(t, f.willC, map[string]any{"document_id": doc.ID, "region_start": 0, "region_end": 15,
+		"body": "ok?", "reviewer_ids": []string{f.sarah.AccountID}})
+	if rec := f.decide(t, f.sarahC, r.ID, "approved"); rec.Code != http.StatusOK {
+		t.Fatalf("approve: %d %s", rec.Code, rec.Body)
+	}
+
+	f.putDocText(t, normal, "content", "Ship on Friday.\n\nWe said: Ship on Monday.")
+	if got := f.oneReview(t, r.ID); got.ReviewStatus != "pending" || got.StaleReason == nil {
+		t.Errorf("after the rewrite = %+v, want pending and stale", got)
+	}
+	var start, end int
+	if err := f.pool.QueryRow(testCtx(t), `SELECT region_start, region_end FROM comment WHERE id = $1::uuid`, r.ID).
+		Scan(&start, &end); err != nil || start != 0 || end != 15 {
+		t.Errorf("range = %d..%d (%v), want 0..15", start, end, err)
+	}
+}

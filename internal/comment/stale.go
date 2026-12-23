@@ -19,6 +19,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/document"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/search"
@@ -137,6 +139,7 @@ func (s *Service) StaleReviews(ctx context.Context, tx pgx.Tx, c document.Change
 		start, end  int
 		hasRegion   bool
 		approved    bool
+		review      bool // a review request, not a plain comment
 		anchorText  string
 		before, aft string // body keys the text was read from before and after the write
 
@@ -169,6 +172,7 @@ func (s *Service) StaleReviews(ctx context.Context, tx pgx.Tx, c document.Change
 		}
 		a.beforeStart, a.beforeEnd = a.start, a.end
 		a.approved = status == "approved"
+		a.review = status != ""
 		reviews = append(reviews, a)
 	}
 	rows.Close()
@@ -229,13 +233,18 @@ func (s *Service) StaleReviews(ctx context.Context, tx pgx.Tx, c document.Change
 	// a request no longer leaves it pointing at other text (and its approval stale). Requests of
 	// any status and plain comments alike; the stale rule below then compares the text at the
 	// old offsets before the write with the text at the new ones after it.
+	diffs := map[string]fieldDiff{}
 	for i := range reviews {
 		a := &reviews[i]
-		if a.repointed || !a.hasRegion {
+		if a.repointed || !a.hasRegion || a.before != a.aft {
 			continue
 		}
-		before, after := storedText(c.Before[a.before]), storedText(c.After[a.aft])
-		start, end := track(before, after, a.start, a.end)
+		d, ok := diffs[a.before]
+		if !ok {
+			d = diffOf(storedText(c.Before[a.before]), storedText(c.After[a.aft]))
+			diffs[a.before] = d
+		}
+		start, end := d.track(a.start, a.end)
 		if start == a.start && end == a.end {
 			continue
 		}
@@ -245,7 +254,12 @@ func (s *Service) StaleReviews(ctx context.Context, tx pgx.Tx, c document.Change
 			return nil, fmt.Errorf("comment: move anchor: %w", err)
 		}
 		a.start, a.end = start, end
-		changed = append(changed, a.id)
+		// A plain comment that only moved is not announced: no client reads a plain
+		// comment's offsets live, and a save above 200 of them would send 200 frames. A
+		// reader gets the new offsets with the comment (LFW-100 review).
+		if a.review {
+			changed = append(changed, a.id)
+		}
 	}
 
 	var approved []anchor
@@ -288,61 +302,96 @@ func (s *Service) StaleReviews(ctx context.Context, tx pgx.Tx, c document.Change
 	return changed, nil
 }
 
-// track says where the range start..end of before sits in after (LFW-100). The edit is the
-// stretch between the common prefix and the common suffix, as ChangedRunes measures it. A range
-// wholly before it keeps its offsets; one wholly after it moves by the change in length. A
-// range the edit touches is searched for: the occurrence of its old text nearest its old start,
-// so an edit above and below in one write still follows the words. Text that is no longer there
-// (a rewrite) keeps the old offsets, where the stale rule sees the change. In code points.
+// fieldDiff is one field's text before and after a write, with the edit between them: the
+// stretch between the common prefix and the common suffix, as ChangedRunes measures it. It is
+// worked out once per field and write, however many anchors the field has. In code points.
+type fieldDiff struct {
+	before, after  string
+	b              []rune
+	lenA           int
+	prefix, suffix int
+}
+
+func diffOf(before, after string) fieldDiff {
+	b, a := []rune(before), []rune(after)
+	d := fieldDiff{before: before, after: after, b: b, lenA: len(a)}
+	for d.prefix < len(b) && d.prefix < len(a) && b[d.prefix] == a[d.prefix] {
+		d.prefix++
+	}
+	for d.suffix < len(b)-d.prefix && d.suffix < len(a)-d.prefix && b[len(b)-1-d.suffix] == a[len(a)-1-d.suffix] {
+		d.suffix++
+	}
+
+	return d
+}
+
+// track says where the range start..end of before sits in after (LFW-100). A range wholly
+// before the edit keeps its offsets; one wholly after it moves by the change in length.
+//
+// A range the edit touches is followed only when that is certain to be the same words, and
+// otherwise kept where it was, so the stale rule compares what is there now: an approval must
+// never follow a copy of its words that was already somewhere else (LFW-100 review). The old
+// words must occur as many times after the write as before it (no copy lost or gained), and
+// the copy that was the range must be found again by its place in that order; that copy must
+// also overlap the edit, since a match wholly inside the unchanged prefix or suffix was there
+// already. A rewrite of the words, with another copy left elsewhere, so goes stale. An empty
+// range (a caret) the edit touches stays where it is.
 func track(before, after string, start, end int) (int, int) {
-	if before == after {
+	return diffOf(before, after).track(start, end)
+}
+
+func (d fieldDiff) track(start, end int) (int, int) {
+	if d.before == d.after {
 		return start, end
 	}
-	b, a := []rune(before), []rune(after)
-
-	prefix := 0
-	for prefix < len(b) && prefix < len(a) && b[prefix] == a[prefix] {
-		prefix++
-	}
-	suffix := 0
-	for suffix < len(b)-prefix && suffix < len(a)-prefix && b[len(b)-1-suffix] == a[len(a)-1-suffix] {
-		suffix++
-	}
+	lenB := len(d.b)
 
 	switch {
-	case end <= prefix:
+	case end <= d.prefix:
 		return start, end
-	case start >= len(b)-suffix:
-		delta := len(a) - len(b)
+	case start >= lenB-d.suffix:
+		delta := d.lenA - lenB
 		return start + delta, end + delta
 	}
 
-	if start >= end || end > len(b) {
+	if start >= end || end > lenB {
 		return start, end
 	}
-	needle := string(b[start:end])
-	best := -1
-	for i := 0; i+(end-start) <= len(a); i++ {
-		if string(a[i:i+(end-start)]) != needle {
-			continue
-		}
-		if best < 0 || abs(i-start) < abs(best-start) {
-			best = i
-		}
+	needle := string(d.b[start:end])
+	was := occurrences(d.before, needle)
+	now := occurrences(d.after, needle)
+	if len(was) != len(now) {
+		return start, end
 	}
-	if best < 0 {
+	nth := slices.Index(was, start)
+	if nth < 0 {
+		return start, end
+	}
+	at, n := now[nth], end-start
+	if at+n <= d.prefix || at >= d.lenA-d.suffix {
 		return start, end
 	}
 
-	return best, best + (end - start)
+	return at, at + n
 }
 
-func abs(n int) int {
-	if n < 0 {
-		return -n
+// occurrences is every rune offset at which needle starts in hay, overlapping ones included.
+// One strings.Index pass over the bytes, counting runes as it goes: no string per position.
+func occurrences(hay, needle string) []int {
+	var out []int
+	runes, from := 0, 0
+	for {
+		i := strings.Index(hay[from:], needle)
+		if i < 0 {
+			return out
+		}
+		runes += utf8.RuneCountInString(hay[from : from+i])
+		out = append(out, runes)
+		// On past the first rune of the match, so an overlapping copy is still seen.
+		_, size := utf8.DecodeRuneInString(hay[from+i:])
+		from += i + size
+		runes++
 	}
-
-	return n
 }
 
 // reanchor says where a request that anchored into ContentKey points once the document is an
@@ -413,4 +462,29 @@ func runeIndex(hay, needle string) int {
 // written it. ErrNotFound when it is gone or not a review request.
 func (s *Service) ReviewByID(ctx context.Context, id string) (ReviewRequest, error) {
 	return s.reviewByID(ctx, s.pool, id)
+}
+
+// ReviewsByID reads the review requests among ids in one query, keyed by id; an id that is
+// gone or a plain comment is simply absent. For announcing what a document write moved or
+// made stale (LFW-100 review), so a save that moves many costs one read, not one each.
+func (s *Service) ReviewsByID(ctx context.Context, ids []string) (map[string]ReviewRequest, error) {
+	out := map[string]ReviewRequest{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT `+reviewColumns+` FROM `+from+` WHERE c.id = ANY($1::uuid[]) AND c.review_status IS NOT NULL`, ids)
+	if err != nil {
+		return nil, fmt.Errorf("comment: read review requests: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var r ReviewRequest
+		if err := rows.Scan(r.dest()...); err != nil {
+			return nil, fmt.Errorf("comment: read review requests scan: %w", err)
+		}
+		out[r.ID] = r
+	}
+
+	return out, rows.Err()
 }

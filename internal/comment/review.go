@@ -209,10 +209,12 @@ func (s *Service) CreateReview(ctx context.Context, accountID string, p ReviewPa
 		return ReviewRequest{}, false, err
 	}
 
+	// FOR SHARE: a document save in flight finishes first, so the offsets are checked against
+	// the text it wrote and the save's own move of anchors (LFW-100) cannot miss this row.
 	var text string
 	err = tx.QueryRow(ctx,
 		`SELECT CASE WHEN jsonb_typeof(d.body -> $2::text) = 'string' THEN d.body ->> $2::text ELSE '' END
-		   FROM document d WHERE d.id = $1::uuid`, p.DocumentID, key,
+		   FROM document d WHERE d.id = $1::uuid FOR SHARE`, p.DocumentID, key,
 	).Scan(&text)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ReviewRequest{}, false, ErrTargetNotFound

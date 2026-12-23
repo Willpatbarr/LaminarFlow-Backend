@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"reflect"
 	"strconv"
@@ -422,8 +423,18 @@ func bodyValues(in map[string]string) map[string]any {
 // the commit like the rest. Shared by the update-document handler and the MCP save_document
 // tool, so the two writes cannot announce differently.
 func publishStaledReviews(ctx context.Context, comments *comment.Service, feed ticketFeed, accountID string, d document.Document) {
+	if len(d.StaledReviews) == 0 {
+		return
+	}
+	// One read for all of them (LFW-100 review); a plain comment, which only a conversion
+	// re-points, is read on its own below.
+	reviews, err := comments.ReviewsByID(ctx, d.StaledReviews)
+	if err != nil {
+		log.Printf("document: read the review requests a write changed: %v", err)
+		return
+	}
 	for _, id := range d.StaledReviews {
-		if r, err := comments.ReviewByID(ctx, id); err == nil {
+		if r, ok := reviews[id]; ok {
 			feed.publishReviewRequest(realtime.ReviewRequestUpdated, accountID, r)
 		} else if c, err := comments.CommentByID(ctx, id); err == nil {
 			// A plain comment re-anchored by a conversion (LAM-136).
