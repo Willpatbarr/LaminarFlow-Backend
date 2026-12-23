@@ -337,6 +337,27 @@ with its `Idempotency-Key`, and a refused write, publish nothing. Attachments of
 that is archived publish nothing: the owner's own `*.archived` event hides them. Older servers send
 neither event, so a client that may talk to one should still re-list when it opens an owner.
 
+## Saved view events (LFS-77)
+
+`saved_view.created`, `saved_view.updated` and `saved_view.deleted` carry `type`, `saved_view_id`,
+`team_id`, `actor_id`, `at` and `saved_view` - the view in exactly the shape of `SavedViewBody`
+(`GET /saved-views/{id}`; on `saved_view.deleted`, the view as it was). `at` is the view's
+`updated_at`, or server time on `deleted`. There is no `version`: apply them by upsert on `created` /
+`updated` (a view you did not hold is added) and remove by `saved_view_id` on `deleted`. Need
+`ticket:read`.
+
+Who receives them follows who can open the view:
+
+* a **shared** view (`is_shared` true): everyone who can reach its team;
+* a **private** view: only its owner's own connections, on every device (as `dashboard.updated`).
+
+`PUT /saved-views/{id}` that makes a shared view private is announced to the team as
+`saved_view.deleted` (with the view as it was, still shared), then to the owner as
+`saved_view.updated`; the owner's client removes it and adds it back. Making a private view shared
+is a `saved_view.updated` to the team, which members who never held it add. A create replayed with
+its `Idempotency-Key` publishes nothing. Older servers send none of these, so a client that may talk
+to one should keep re-listing views when it reconnects.
+
 ## Activity events (LAM-89)
 
 `activity.created` announces one entry of the activity log (`POST /activity/list`, [activity.md](activity.md)). It
@@ -374,5 +395,5 @@ lists or from `team.joined`.
 
 ## Not here yet
 
-No per-connection filtering (a project, a status), no events for resources other than tickets, statuses, boards, epics, sprints, milestones, labels, documents, document folders, comments, review requests, attachments and activity,
+No per-connection filtering (a project, a status), no events for resources other than tickets, statuses, boards, epics, sprints, milestones, labels, documents, document folders, comments, review requests, attachments, saved views and activity,
 no client-to-server messages, no resume. Each is additive.

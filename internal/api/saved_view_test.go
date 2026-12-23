@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/coder/websocket"
 )
 
 // LAM-86. The saved view API end to end: create, get, list, update and delete, who may
@@ -410,4 +412,76 @@ func TestSavedViewListScopesToProjectAndPages(t *testing.T) {
 
 	rec := call(t, f.mux, http.MethodPost, V1+"/saved-views/list", map[string]any{"team_id": f.project.TeamID, "cursor": "!!"}, f.willC)
 	svRefused(t, rec, rec.Body.Bytes(), http.StatusBadRequest, "bad_cursor")
+}
+
+// LFS-77. Saved view writes are announced: a shared view to its team, a private one to its
+// owner's connections only. A view made private is a delete for the team.
+func TestSavedViewWritesAreAnnounced(t *testing.T) {
+	f := newFeed(t)
+	willW := f.open(t, f.cookie(f.willC))
+	sarahW := f.open(t, f.cookie(f.sarahC))
+
+	nextView := func(c *websocket.Conn) eventWire {
+		t.Helper()
+		for {
+			ev := readEvent(t, c)
+			if len(ev.Type) > 11 && ev.Type[:11] == "saved_view." {
+				return ev
+			}
+		}
+	}
+
+	private := f.view(t, f.willC, map[string]any{"name": "Mine"})
+	if ev := nextView(willW); ev.Type != "saved_view.created" || ev.SavedViewID != private.ID || ev.SavedView["name"] != "Mine" {
+		t.Fatalf("private create to its owner = %+v", ev)
+	}
+	rec := call(t, f.mux, http.MethodPut, V1+"/saved-views/"+private.ID, map[string]any{"name": "Mine RENAMED"}, f.willC)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("rename: %d %s", rec.Code, rec.Body)
+	}
+	if ev := nextView(willW); ev.Type != "saved_view.updated" || ev.SavedViewID != private.ID || ev.SavedView["name"] != "Mine RENAMED" ||
+		ev.TeamID != f.project.TeamID || ev.ActorID != f.will.AccountID {
+		t.Errorf("private rename to its owner = %+v", ev)
+	}
+
+	// A shared view reaches the team. Sarah heard nothing of the private one: her first view
+	// event is this one.
+	shared := f.view(t, f.willC, map[string]any{"name": "Ours", "is_shared": true})
+	if ev := nextView(sarahW); ev.Type != "saved_view.created" || ev.SavedViewID != shared.ID {
+		t.Fatalf("sarah's first view event = %+v, want the shared create", ev)
+	}
+	call(t, f.mux, http.MethodPut, V1+"/saved-views/"+shared.ID, map[string]any{"name": "Ours 2"}, f.willC)
+	if ev := nextView(sarahW); ev.Type != "saved_view.updated" || ev.SavedView["name"] != "Ours 2" {
+		t.Errorf("shared rename = %+v", ev)
+	}
+
+	// Made private: the team is told it is gone, the owner that it changed.
+	call(t, f.mux, http.MethodPut, V1+"/saved-views/"+shared.ID, map[string]any{"is_shared": false}, f.willC)
+	if ev := nextView(sarahW); ev.Type != "saved_view.deleted" || ev.SavedViewID != shared.ID {
+		t.Errorf("unshared, to the team = %+v", ev)
+	}
+
+	// Deleting the private view tells its owner, with the view as it was.
+	if rec := call(t, f.mux, http.MethodDelete, V1+"/saved-views/"+private.ID, nil, f.willC); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete: %d %s", rec.Code, rec.Body)
+	}
+	for {
+		ev := nextView(willW)
+		if ev.SavedViewID == private.ID && ev.Type == "saved_view.deleted" {
+			if ev.SavedView["name"] != "Mine RENAMED" {
+				t.Errorf("deleted body = %+v", ev.SavedView)
+			}
+			break
+		}
+	}
+
+	// A shared delete reaches the team.
+	again := f.view(t, f.willC, map[string]any{"name": "Again", "is_shared": true})
+	call(t, f.mux, http.MethodDelete, V1+"/saved-views/"+again.ID, nil, f.willC)
+	for {
+		ev := nextView(sarahW)
+		if ev.SavedViewID == again.ID && ev.Type == "saved_view.deleted" {
+			break
+		}
+	}
 }

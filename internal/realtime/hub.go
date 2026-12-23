@@ -116,6 +116,11 @@ const (
 	AttachmentCreated = "attachment.created"
 	AttachmentDeleted = "attachment.deleted"
 
+	// LFS-77. A saved view event carries the view in `saved_view`; see Event.
+	SavedViewCreated = "saved_view.created"
+	SavedViewUpdated = "saved_view.updated"
+	SavedViewDeleted = "saved_view.deleted"
+
 	// A dashboard event carries the dashboard in `dashboard`, and goes only to its owner's
 	// connections (PublishTo); see Event.
 	DashboardUpdated = "dashboard.updated"
@@ -255,6 +260,12 @@ type Event struct {
 	// edited, so a client adds on created and removes on deleted.
 	AttachmentID string `json:"attachment_id,omitempty"`
 	Attachment   any    `json:"attachment,omitempty"`
+
+	// LFS-77. saved_view.* carries TeamID (above), SavedViewID and SavedView, the REST
+	// SavedViewBody whole (as it was, on saved_view.deleted). No Version: apply by upsert and
+	// remove. A shared view's events go to its team, a private view's only to its owner.
+	SavedViewID string `json:"saved_view_id,omitempty"`
+	SavedView   any    `json:"saved_view,omitempty"`
 
 	// dashboard.updated carries Dashboard, the REST DashboardBody whole, and Version (above):
 	// a client applies it only if it is newer than its copy. A dashboard is one account's, so

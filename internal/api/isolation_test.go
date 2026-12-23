@@ -947,6 +947,10 @@ func (w *isoWorld) everyEvent(t *testing.T) {
 	cm := isoID(t, do(http.MethodPost, V1+"/comments", map[string]any{"ticket_id": tk, "body": isoMark + " c"}), "comment")
 	do(http.MethodPut, V1+"/comments/"+cm, map[string]any{"body": isoMark + " c2"})
 	do(http.MethodDelete, V1+"/comments/"+cm, nil)
+	// saved_view.* (LFS-77), shared so the team is its audience
+	sv := isoID(t, do(http.MethodPost, V1+"/saved-views", map[string]any{"team_id": ids["team"], "name": isoMark + " V", "layout": "list", "is_shared": true}), "saved view")
+	do(http.MethodPut, V1+"/saved-views/"+sv, map[string]any{"name": isoMark + " V2"})
+	do(http.MethodDelete, V1+"/saved-views/"+sv, nil)
 	// attachment.* (LFW-102)
 	up := httptest.NewRecorder()
 	mux.ServeHTTP(up, upload{fields: ownedBy(tk), filename: "iso.png", contentType: "image/png", data: tinyPNG}.request(t, c))
