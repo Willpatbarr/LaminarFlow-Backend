@@ -98,4 +98,5 @@ account delete) are all reachable by a token, so the API is a superset of the UI
 8. **Deleting a project is for people**: `DELETE /projects/{id}` has no MCP tool. It takes every
    ticket with it and only a backup brings them back, so the app asks for the project's name first.
    `GET /projects/{id}/delete-preview` (P read) counts what it would take, archived tickets apart
-   from live ones, so a client can tell a project with only archived tickets from an empty one.
+   from live ones, so a client can tell a project with only archived tickets from an empty one, and
+   the saved views it would take (team-wide views of its boards too), with how many are not the caller's.

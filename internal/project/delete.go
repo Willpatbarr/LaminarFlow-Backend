@@ -97,6 +97,8 @@ type DeletePreview struct {
 	Milestones int
 	Boards     int
 	SavedViews int
+	// Of SavedViews, those the caller does not own, a team's own view (no owner) among them.
+	SavedViewsOthers int
 }
 
 /*
@@ -111,6 +113,10 @@ type DeletePreview struct {
 │      error                     ErrNotFound
 */
 
+// takenView is a saved view v that a delete of project p takes: one of the project, by
+// 0057's CASCADE, or a team-wide one of one of its boards, by the board's (0027).
+const takenView = `(v.project_id = p.id OR v.board_id IN (SELECT b.id FROM board b WHERE b.project_id = p.id))`
+
 func (s *Service) DeletePreview(ctx context.Context, accountID, id string) (DeletePreview, error) {
 	var d DeletePreview
 
@@ -119,13 +125,14 @@ func (s *Service) DeletePreview(ctx context.Context, accountID, id string) (Dele
 		        (SELECT count(*) FROM sprint WHERE project_id = p.id),
 		        (SELECT count(*) FROM milestone WHERE project_id = p.id),
 		        (SELECT count(*) FROM board WHERE project_id = p.id),
-		        (SELECT count(*) FROM saved_view WHERE project_id = p.id)
+		        (SELECT count(*) FROM saved_view v WHERE `+takenView+`),
+		        (SELECT count(*) FROM saved_view v WHERE `+takenView+` AND v.owner_account_id IS DISTINCT FROM $2::uuid)
 		   FROM project p
 		   JOIN team tm ON tm.id = p.team_id
 		   AND `+account.InTeam("tm.id", "$2::uuid")+`
 		  WHERE p.id = $1::uuid`,
 		id, accountID,
-	).Scan(&d.Epics, &d.Sprints, &d.Milestones, &d.Boards, &d.SavedViews)
+	).Scan(&d.Epics, &d.Sprints, &d.Milestones, &d.Boards, &d.SavedViews, &d.SavedViewsOthers)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return DeletePreview{}, ErrNotFound
 	}

@@ -10,13 +10,14 @@ type deletePreviewWire struct {
 		Open     int `json:"open"`
 		Archived int `json:"archived"`
 	} `json:"tickets"`
-	Epics         int `json:"epics"`
-	Sprints       int `json:"sprints"`
-	Milestones    int `json:"milestones"`
-	Boards        int `json:"boards"`
-	Folders       int `json:"folders"`
-	SavedViews    int `json:"saved_views"`
-	DocumentsKept int `json:"documents_kept"`
+	Epics            int `json:"epics"`
+	Sprints          int `json:"sprints"`
+	Milestones       int `json:"milestones"`
+	Boards           int `json:"boards"`
+	Folders          int `json:"folders"`
+	SavedViews       int `json:"saved_views"`
+	SavedViewsOthers int `json:"saved_views_others"`
+	DocumentsKept    int `json:"documents_kept"`
 }
 
 // A project whose tickets are all archived used to look empty to every client, since no
@@ -44,12 +45,14 @@ func TestADeletePreviewCountsWhatADeleteWouldTake(t *testing.T) {
 	f.sprint(t, "S")
 	f.milestone(t, "M1")
 	f.milestone(t, "M2")
-	f.newBoard(t, "Second")
+	second := f.newBoard(t, "Second")
 	folder := f.folder(t, f.willC, map[string]any{"project_id": f.project.ID, "name": "Specs"})
 	f.document(t, f.willC, map[string]any{"project_id": f.project.ID, "folder_id": folder.ID, "title": "Kept", "body": map[string]any{}})
 	f.view(t, f.willC, map[string]any{"project_id": f.project.ID, "name": "Mine", "is_shared": true})
 	f.view(t, f.sarahC, map[string]any{"project_id": f.project.ID, "name": "Sarah's own"})
 	f.view(t, f.willC, map[string]any{"name": "Team wide", "is_shared": true})
+	// A team-wide view of one of the projects boards: the boards CASCADE takes it too.
+	f.view(t, f.willC, map[string]any{"name": "Second board", "layout": "board", "board_id": second.ID, "is_shared": true})
 	f.document(t, f.willC, map[string]any{"project_id": other.ID, "title": "Elsewhere", "body": map[string]any{}})
 
 	rec := call(t, f.mux, http.MethodGet, path, nil, f.sarahC)
@@ -61,8 +64,15 @@ func TestADeletePreviewCountsWhatADeleteWouldTake(t *testing.T) {
 	if got.Tickets.Open != 1 || got.Tickets.Archived != 2 {
 		t.Errorf("tickets = %+v, want 1 open and 2 archived", got.Tickets)
 	}
-	if got.Epics != 1 || got.Sprints != 1 || got.Milestones != 2 || got.Boards != 2 || got.Folders != 1 || got.SavedViews != 2 || got.DocumentsKept != 1 {
+	if got.Epics != 1 || got.Sprints != 1 || got.Milestones != 2 || got.Boards != 2 || got.Folders != 1 || got.SavedViews != 3 || got.SavedViewsOthers != 2 || got.DocumentsKept != 1 {
 		t.Errorf("preview = %+v", got)
+	}
+
+	// Others are counted from the caller's side: for will, sarah's private view alone.
+	var mine deletePreviewWire
+	decode(t, call(t, f.mux, http.MethodGet, path, nil, f.willC), &mine)
+	if mine.SavedViews != 3 || mine.SavedViewsOthers != 1 {
+		t.Errorf("will's preview = %+v, want 3 views, 1 of them someone else's", mine)
 	}
 
 	// Reading it changes nothing.
