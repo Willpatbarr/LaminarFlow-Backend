@@ -87,7 +87,7 @@ A database whose schema was built by hand before the migration runner existed
 has the tables but no `schema_migrations`, and the server will refuse to start.
 Adopt it once:
 
-    docker compose -f deploy/docker-compose.yml run --rm app /migrate baseline
+    docker compose -f deploy/docker-compose.yml run --rm --entrypoint /migrate app baseline
 
 `baseline` records every migration as applied without running any, and refuses on
 a database that already has migration history, so it cannot hide a failed run.
@@ -99,7 +99,12 @@ a database that already has migration history, so it cannot hide a failed run.
 
 `MIGRATE_ON_STARTUP` defaults to `true` in the deployed stack, so the schema
 follows the image. Set it to `false` and run `/migrate up` by hand if you would
-rather see migrations as a separate step.
+rather see migrations as a separate step:
+
+    docker compose -f deploy/docker-compose.yml run --rm --entrypoint /migrate app up
+
+The image's entrypoint is the server (`/laminarflow`), so every `/migrate` command needs
+`--entrypoint /migrate`: `run --rm app /migrate ...` would start a second server instead.
 
 ## Backup, restore and export
 
@@ -176,7 +181,7 @@ to reach for instead:
 
     docker compose -f deploy/docker-compose.yml logs -f app
     docker compose -f deploy/docker-compose.yml exec db psql -U laminarflow
-    docker compose -f deploy/docker-compose.yml run --rm app /migrate status
+    docker compose -f deploy/docker-compose.yml run --rm --entrypoint /migrate app status
     curl localhost:8080/healthz
     curl localhost:8080/healthz/db
 

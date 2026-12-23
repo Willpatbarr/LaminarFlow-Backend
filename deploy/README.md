@@ -45,7 +45,7 @@ To roll back after a release that included migrations:
 2. Roll the schema back with the NEW image, which still has the migration files.
    `<n>` is the number of migrations that release added:
 
-       docker compose -f deploy/docker-compose.yml run --rm app /migrate down <n>
+       docker compose -f deploy/docker-compose.yml run --rm --entrypoint /migrate app down <n>
 
    `/migrate status` lists what is applied. A migration with no down script is
    refused; restore the pre-upgrade backup instead.
