@@ -406,14 +406,14 @@ func TestStatusColoursAreStoredAsHueNames(t *testing.T) {
 	refused(t, call(t, f.mux, http.MethodPut, f.statusPath("/"+made.ID), map[string]any{"color": "red"}, f.willC), "body.color")
 }
 
-// LAM-202. A new status joins the column that holds its category on every board of the
-// team, or gets a column of its own when none does; no column is renamed.
-func TestANewStatusJoinsTheColumnOfItsCategoryOnEveryBoard(t *testing.T) {
+// LAM-202. A new status joins the first column that is not hidden on every board of the
+// team, whatever its category, or gets a column of its own when there is none.
+func TestANewStatusJoinsTheFirstColumnOnEveryBoard(t *testing.T) {
 	f := newFeed(t)
 	ctx := testCtx(t)
 
-	// A second board, which the user has trimmed: the in_progress column is gone, and the
-	// done column is renamed.
+	// A second board, whose first column is hidden and whose second is renamed, and a third
+	// with no columns.
 	rec := call(t, f.mux, http.MethodPost, V1+"/projects/"+f.project.ID+"/boards", map[string]any{"name": "Second"}, f.willC)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("create board: status %d - %.300s", rec.Code, rec.Body)
@@ -423,15 +423,12 @@ func TestANewStatusJoinsTheColumnOfItsCategoryOnEveryBoard(t *testing.T) {
 	}
 	decode(t, rec, &second)
 	if _, err := f.pool.Exec(ctx,
-		`DELETE FROM board_column c USING board_column_status m, status s
-		  WHERE c.board_id = $1::uuid AND m.board_column_id = c.id AND s.id = m.status_id AND s.category = 'in_progress'`,
-		second.ID); err != nil {
+		`UPDATE board_column SET is_visible = position > 1, name = CASE position WHEN 2 THEN 'Under way' ELSE name END
+		  WHERE board_id = $1::uuid`, second.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.pool.Exec(ctx,
-		`UPDATE board_column SET name = 'Shipped'
-		  WHERE board_id = $1::uuid AND name = (SELECT name FROM status WHERE team_id = $2::uuid AND category = 'done')`,
-		second.ID, f.project.TeamID); err != nil {
+	third := f.newBoard(t, "Third")
+	if _, err := f.pool.Exec(ctx, `DELETE FROM board_column WHERE board_id = $1::uuid`, third.ID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -473,30 +470,22 @@ func TestANewStatusJoinsTheColumnOfItsCategoryOnEveryBoard(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Seeded board: in_progress status "In Progress" has its column; "In Review" shares it.
-	if name, n := where(first, review.ID); n != 1 || name != "In Progress" {
-		t.Errorf("first board: In Review in %d column(s), %q; want the In Progress column only", n, name)
-	}
-	if name, n := where(first, released.ID); n != 1 || name != "Done" {
-		t.Errorf("first board: Released in %d column(s), %q; want the Done column only", n, name)
-	}
-	// Trimmed board: no column held in_progress, so In Review gets one named after it; the
-	// renamed done column keeps its stored title and takes Released.
-	if name, n := where(second.ID, review.ID); n != 1 || name != "In Review" {
-		t.Errorf("second board: In Review in %d column(s), %q; want a new In Review column", n, name)
-	}
-	if name, n := where(second.ID, released.ID); n != 1 || name != "Shipped" {
-		t.Errorf("second board: Released in %d column(s), %q; want the Shipped column", n, name)
+	for board, want := range map[string]string{first: "To Do", second.ID: "Under way", third.ID: "In Review"} {
+		for _, st := range []statusWire{review, released} {
+			if name, n := where(board, st.ID); n != 1 || name != want {
+				t.Errorf("%s in %d column(s), %q; want %q only", st.Name, n, name, want)
+			}
+		}
 	}
 
-	// Two creates x two boards = four board.column.updated, each after its status.created.
+	// Two creates x three boards = six board.column.updated, each after its status.created.
 	cols := 0
-	for i := 0; i < 6; i++ {
+	for i := 0; i < 8; i++ {
 		if ev := readEvent(t, sarah); ev.Type == "board.column.updated" && ev.Column != nil {
 			cols++
 		}
 	}
-	if cols != 4 {
-		t.Errorf("%d board.column.updated events, want 4", cols)
+	if cols != 6 {
+		t.Errorf("%d board.column.updated events, want 6", cols)
 	}
 }

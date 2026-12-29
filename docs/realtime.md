@@ -203,8 +203,8 @@ its `status_ids`; on `deleted`, the board as it was). `board.column.updated` als
 | rename-board, reorder-columns, delete-column | `board.updated` (the delete's `board` no longer has the column) |
 | add-column, update-column, set-column-statuses | `board.column.updated` |
 | any of the column calls above, when the team's boards share columns (ADR 0012) | also `board.updated` for each of the team's other boards |
-| save-team-board-columns | `board.updated` for every board of the team |
-| create-status (per board of the team: the column it joined, or the new column appended for it; LAM-202) | `board.column.updated` |
+| save-team-board-columns | `status.updated` for each status whose place in the team's order changed, then `board.updated` for every board of the team |
+| create-status (per board of the team: the column it joined; LAM-202) | `board.column.updated` |
 | delete-status (per column that showed it) | `board.column.updated` |
 | delete-board | `board.deleted` |
 

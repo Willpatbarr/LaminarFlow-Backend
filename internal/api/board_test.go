@@ -397,7 +397,7 @@ func TestColumnVisibilityIsPerBoard(t *testing.T) {
 	wantProblem(t, rec.Code, rec.Body.Bytes(), 422, "unprocessable_entity", "body.name")
 }
 
-func TestDeletingAColumnUnmapsItsStatusesAndLeavesTickets(t *testing.T) {
+func TestDeletingAColumnMovesItsStatusesAndLeavesTickets(t *testing.T) {
 	f := newFeed(t)
 	sarah := f.open(t, f.cookie(f.sarahC))
 	b := f.boards(t)[0]
@@ -417,8 +417,8 @@ func TestDeletingAColumnUnmapsItsStatusesAndLeavesTickets(t *testing.T) {
 	if len(got.Columns) != 2 {
 		t.Fatalf("%d columns, want 2", len(got.Columns))
 	}
-	if n := count(t, f.pool, `SELECT count(*) FROM board_column_status WHERE status_id = $1::uuid`, statuses[0].ID); n != 0 {
-		t.Errorf("%d mappings of the deleted column's status, want 0", n)
+	if ids := got.Columns[0].StatusIDs; len(ids) != 2 || ids[1] != statuses[0].ID {
+		t.Errorf("the first column left has %v, want its own status, then the deleted column's", ids)
 	}
 	if got := f.ticket(t, tk.ID); got.Version != 1 || got.StatusID == nil || *got.StatusID != statuses[0].ID {
 		t.Errorf("the ticket was touched by the column going: %+v", got)

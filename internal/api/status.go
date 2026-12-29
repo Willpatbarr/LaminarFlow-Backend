@@ -142,7 +142,7 @@ func registerStatuses(api huma.API, svc *team.Service, boards *board.Service, fe
 		Path:        V1 + "/teams/{id}/statuses",
 		Summary:     "Add a status to a team",
 		Description: "No status is sacred, so there is no special case and no 409: name and position are not unique. " +
-			"On every board of the team the new status joins the first column that holds a status of the same category, or, when none does, a new column appended to the board and named after the status; stored column names are never changed. Each column written is announced as `board.column.updated`.",
+			"On every board of the team the new status goes at the end of the first column that is not hidden, whatever its category; a board with no columns gets one named after the status. Stored column names are never changed. Each column written is announced as `board.column.updated`.",
 		Metadata: needs(auth.TeamWrite),
 	}, func(ctx context.Context, in *createStatusInput) (*createdOutput[statusBody], error) {
 		me, _ := auth.FromContext(ctx)

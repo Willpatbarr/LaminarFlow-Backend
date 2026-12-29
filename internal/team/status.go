@@ -10,8 +10,10 @@
 ║      ErrMoveToNotFound    error
 ║      ErrStatusSetWrong    error
 ║      Service.CreateStatus · UpdateStatus · DeleteStatus · ReorderStatuses
+║      PutStatusOrder       func
 ╠═ reached from ════════════════════════════════════════════════════════════════════════
-║      internal/api  →  /api/v1/teams/{id}/statuses
+║      internal/api    →  /api/v1/teams/{id}/statuses
+║      internal/board  →  PutStatusOrder, when the team's columns are saved
 ╚═══════════════════════════════════════════════════════════════════════════════════════
 */
 
@@ -169,9 +171,9 @@ func scanStatus(row pgx.Row) (Status, error) {
 // explicit position is stored as given.
 //
 // LAM-202. The new status also joins every board of the team, so its tickets do not
-// vanish from them: on each board it goes into the first column (by position) that holds
-// a status of the same category, or, when no column does, into a new column appended to
-// the board and named after the status. The columns written are returned, for
+// vanish from them: on each board it goes at the end of the first column, by position, that
+// is not hidden. A board whose columns are all hidden takes it in the first of them, and one
+// with none gets a column named after the status. The columns written are returned, for
 // board.column.updated. Existing column names are never touched.
 func (s *Service) CreateStatus(ctx context.Context, accountID, teamID string, p StatusParams) (Status, string, []ColumnRef, error) {
 	if err := textlimit.Line("name", p.Name, MaxStatusNameLength); err != nil {
@@ -253,16 +255,13 @@ func joinBoards(ctx context.Context, tx pgx.Tx, teamID string, st Status) ([]Col
 		err := tx.QueryRow(ctx,
 			`SELECT c.id::text
 			   FROM board_column c
-			   JOIN board_column_status m ON m.board_column_id = c.id
-			   JOIN status s ON s.id = m.status_id
-			  WHERE c.board_id = $1::uuid AND s.category = $2 AND s.id <> $3::uuid
-			  ORDER BY c.position, c.id
-			  LIMIT 1`, boardID, st.Category, st.ID).Scan(&colID)
+			  WHERE c.board_id = $1::uuid
+			  ORDER BY c.is_visible DESC, c.position, c.id
+			  LIMIT 1`, boardID).Scan(&colID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			err = tx.QueryRow(ctx,
 				`INSERT INTO board_column (board_id, team_id, name, position, team_column_id)
-				 SELECT $1::uuid, $2::uuid, $3,
-				        coalesce((SELECT max(c.position) FROM board_column c WHERE c.board_id = $1::uuid), 0) + 1, $4::uuid
+				 VALUES ($1::uuid, $2::uuid, $3, 1, $4::uuid)
 				 RETURNING id::text`, boardID, teamID, st.Name, teamColumn).Scan(&colID)
 		}
 		if err != nil {
@@ -298,14 +297,12 @@ func joinTeamColumns(ctx context.Context, tx pgx.Tx, teamID string, st Status) (
 	err = tx.QueryRow(ctx,
 		`SELECT c.id::text
 		   FROM team_column c
-		   JOIN team_column_status m ON m.team_column_id = c.id
-		   JOIN status s ON s.id = m.status_id
-		  WHERE c.team_id = $1::uuid AND s.category = $2
-		  ORDER BY c.position, c.id LIMIT 1`, teamID, st.Category).Scan(&id)
+		  WHERE c.team_id = $1::uuid
+		  ORDER BY c.is_visible DESC, c.position, c.id LIMIT 1`, teamID).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = tx.QueryRow(ctx,
 			`INSERT INTO team_column (team_id, name, position)
-			 SELECT $1::uuid, $2, coalesce((SELECT max(c.position) FROM team_column c WHERE c.team_id = $1::uuid), 0) + 1
+			 VALUES ($1::uuid, $2, 1)
 			 RETURNING id::text`, teamID, st.Name).Scan(&id)
 		made = &id
 	}
@@ -524,28 +521,9 @@ func (s *Service) ReorderStatuses(ctx context.Context, accountID, teamID string,
 		return nil, "", ErrStatusSetWrong
 	}
 
-	rows, err := tx.Query(ctx,
-		`UPDATE status s
-		    SET position = o.ord, updated_at = now()
-		   FROM unnest($2::uuid[]) WITH ORDINALITY AS o(id, ord)
-		  WHERE s.id = o.id AND s.team_id = $1::uuid AND s.position IS DISTINCT FROM o.ord
-		 RETURNING s.`+statusColumns, teamID, ids)
+	changed, err := PutStatusOrder(ctx, tx, teamID, ids)
 	if err != nil {
-		return nil, "", fmt.Errorf("team: reorder statuses: %w", err)
-	}
-
-	var changed []Status
-	for rows.Next() {
-		st, err := scanStatus(rows)
-		if err != nil {
-			rows.Close()
-			return nil, "", fmt.Errorf("team: reorder scan: %w", err)
-		}
-		changed = append(changed, st)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, "", fmt.Errorf("team: reorder rows: %w", err)
+		return nil, "", err
 	}
 
 	if err := tx.Commit(ctx); err != nil {
@@ -553,6 +531,36 @@ func (s *Service) ReorderStatuses(ctx context.Context, accountID, teamID string,
 	}
 
 	return changed, ws, nil
+}
+
+// PutStatusOrder writes positions 1..n in the caller's transaction, for a caller that has
+// checked that ids is every status of the team once. Returns those whose position changed.
+func PutStatusOrder(ctx context.Context, tx pgx.Tx, teamID string, ids []string) ([]Status, error) {
+	rows, err := tx.Query(ctx,
+		`UPDATE status s
+		    SET position = o.ord, updated_at = now()
+		   FROM unnest($2::uuid[]) WITH ORDINALITY AS o(id, ord)
+		  WHERE s.id = o.id AND s.team_id = $1::uuid AND s.position IS DISTINCT FROM o.ord
+		 RETURNING s.`+statusColumns, teamID, ids)
+	if err != nil {
+		return nil, fmt.Errorf("team: reorder statuses: %w", err)
+	}
+
+	var changed []Status
+	for rows.Next() {
+		st, err := scanStatus(rows)
+		if err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("team: reorder scan: %w", err)
+		}
+		changed = append(changed, st)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("team: reorder rows: %w", err)
+	}
+
+	return changed, nil
 }
 
 // sameStatusSet is true when ids names every current status exactly once.

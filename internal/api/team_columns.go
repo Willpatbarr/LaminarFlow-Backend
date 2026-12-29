@@ -80,6 +80,8 @@ func teamColumnsError(err error) error {
 		return NewError(http.StatusNotFound, CodeTeamNotFound, "no such team")
 	case errors.Is(err, board.ErrTeamColumnsStale):
 		return NewError(http.StatusConflict, CodeTeamColumnsConflict, "the columns were changed since you read them")
+	case errors.Is(err, board.ErrNoTeamColumns):
+		return newFieldError(defaultCode(http.StatusUnprocessableEntity), "the statuses need a column", "body.columns", "a team with statuses needs at least one column")
 	case errors.As(err, &ce):
 		at := fmt.Sprintf("body.columns[%d]", ce.Index)
 		var fe *textlimit.FieldError
@@ -131,8 +133,9 @@ func registerTeamColumns(api huma.API, svc *board.Service, feed ticketFeed) {
 		Summary:     "Replace the columns on every board of a team",
 		Description: "Takes the whole list, in order. `version` is the one that was read; if the columns have been saved since, the answer is a 409 " +
 			"`team_columns_conflict` and nothing is written. From the first save on, the team's boards share these columns: a new project's board starts with them, " +
-			"and a column edited through `/boards/{id}/columns` changes on every board. Tickets are not touched; one whose status is in no column is on no board. " +
-			"Each board is announced as `board.updated`.",
+			"and a column edited through `/boards/{id}/columns` changes on every board. Tickets are not touched. Every status is in a column: one the list leaves out goes at the end of the first column that is not hidden. " +
+			"The team's statuses take the order they have here, column by column. " +
+			"Each status whose place changed is announced as `status.updated`, then each board as `board.updated`.",
 		Metadata: needs(auth.TeamWrite),
 	}, func(ctx context.Context, in *saveTeamColumnsInput) (*teamColumnsOutput, error) {
 		me, _ := auth.FromContext(ctx)
@@ -144,13 +147,16 @@ func registerTeamColumns(api huma.API, svc *board.Service, feed ticketFeed) {
 				columns[i].ID = *c.ID
 			}
 		}
-		saved, boards, err := svc.SaveTeamColumns(ctx, me.AccountID, in.ID, in.Body.Version, columns)
+		saved, err := svc.SaveTeamColumns(ctx, me.AccountID, in.ID, in.Body.Version, columns)
 		if err != nil {
 			return nil, teamColumnsError(err)
 		}
-		feed.publishBoards(me.AccountID, boards)
+		for _, st := range saved.Statuses {
+			feed.publishStatus(saved.WorkspaceID, realtime.StatusUpdated, me.AccountID, in.ID, st)
+		}
+		feed.publishBoards(me.AccountID, saved.Boards)
 
-		return asTeamColumns(saved), nil
+		return asTeamColumns(saved.TeamColumns), nil
 	})
 }
 

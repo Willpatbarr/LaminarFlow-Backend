@@ -86,10 +86,14 @@ func TestATeamsColumnsReachEveryBoard(t *testing.T) {
 		t.Fatalf("save: %d %.300s", code, raw)
 	}
 	f.alike(t, columns)
-	for range 2 {
-		if ev := readEvent(t, sarah); ev.Type != "board.updated" {
-			t.Errorf("event %s, want board.updated", ev.Type)
+	// The team's statuses take the order of the columns: two of the three moved, and are told of first.
+	for _, want := range []string{"status.updated", "status.updated", "board.updated", "board.updated"} {
+		if ev := readEvent(t, sarah); ev.Type != want {
+			t.Errorf("event %s, want %s", ev.Type, want)
 		}
+	}
+	if now := f.team(t).Statuses; now[0].ID != done || now[1].ID != doing || now[2].ID != todo {
+		t.Errorf("the team's order is %+v, want done, doing, todo", now)
 	}
 	// A board's column keeps its id: found by name the first time, and by its link after.
 	now := f.boards(t)[0]
@@ -155,13 +159,15 @@ func TestABoardOfATeamThatSharesColumnsChangesThemAll(t *testing.T) {
 		t.Errorf("columns after it all: %+v", saved.Columns)
 	}
 
-	// A new status joins the same column on every board, and one with no column of its
-	// category gets the same new column.
+	// A new status joins the same column on every board: the first that is not hidden.
 	for _, body := range []map[string]any{
 		{"name": "Checking", "color": "blue", "category": "in_progress"},
 		{"name": "Someday", "color": "blue", "category": "not_started"},
 	} {
 		do(http.MethodPost, f.statusPath(""), body)
+		if n := len(saved.Columns); n != len(st) {
+			t.Errorf("%d columns after a status was added, want %d", n, len(st))
+		}
 	}
 	// Deleting one takes it off them all.
 	if rec := call(t, f.mux, http.MethodDelete, f.statusPath("/"+st[2].ID), nil, f.willC); rec.Code/100 != 2 {
@@ -207,10 +213,50 @@ func TestSavingATeamsColumnsRefusesWhatItCannotStore(t *testing.T) {
 	if code, raw, _ := f.saveTeamColumns(t, 0, one(teamColumnWire{Name: "b", StatusIDs: []string{}})); code != http.StatusOK {
 		t.Fatalf("save: %d %.300s", code, raw)
 	}
-	code, raw, _ := f.saveTeamColumns(t, 0, nil)
+	code, raw, _ := f.saveTeamColumns(t, 1, []teamColumnWire{})
+	wantProblem(t, code, raw, http.StatusUnprocessableEntity, "unprocessable_entity", "body.columns")
+	code, raw, _ = f.saveTeamColumns(t, 0, nil)
 	if code != http.StatusUnprocessableEntity { // null is not a list
 		t.Errorf("null columns: %d %.200s", code, raw)
 	}
 	code, raw, _ = f.saveTeamColumns(t, 0, []teamColumnWire{})
 	wantProblem(t, code, raw, http.StatusConflict, CodeTeamColumnsConflict, "")
+}
+
+// A status is always in a column: one a save leaves out, and a deleted column's, go in the
+// first that is not hidden.
+func TestAStatusIsNeverLeftWithoutAColumn(t *testing.T) {
+	f := newFeed(t)
+	st := f.team(t).Statuses
+	todo, doing, done := st[0].ID, st[1].ID, st[2].ID
+
+	// On a board that shares nothing yet, too.
+	b := f.boards(t)[0]
+	if rec := call(t, f.mux, http.MethodDelete, V1+"/boards/"+b.ID+"/columns/"+b.Columns[2].ID, nil, f.willC); rec.Code/100 != 2 {
+		t.Fatalf("delete column: %d %.300s", rec.Code, rec.Body)
+	}
+	if c := f.boards(t)[0].Columns; !slices.Equal(c[0].StatusIDs, []string{todo, done}) {
+		t.Errorf("the first column has %v, want its own status and the deleted column's", c[0].StatusIDs)
+	}
+
+	code, raw, saved := f.saveTeamColumns(t, 0, []teamColumnWire{
+		{Name: "Hidden", IsVisible: false, StatusIDs: []string{}},
+		{Name: "Shown", IsVisible: true, StatusIDs: []string{doing}},
+	})
+	if code != http.StatusOK {
+		t.Fatalf("save: %d %.300s", code, raw)
+	}
+	if got := saved.Columns[1].StatusIDs; !slices.Equal(got, []string{doing, todo, done}) {
+		t.Errorf("the first shown column has %v, want every status", got)
+	}
+	f.alike(t, saved.Columns)
+
+	// The last shown column goes: a hidden one is better than none.
+	shown := f.boards(t)[0].Columns[1].ID
+	if rec := call(t, f.mux, http.MethodDelete, V1+"/boards/"+b.ID+"/columns/"+shown, nil, f.willC); rec.Code/100 != 2 {
+		t.Fatalf("delete column: %d %.300s", rec.Code, rec.Body)
+	}
+	if c := f.teamColumns(t); c.Differ != 0 || !slices.Equal(c.Columns[0].StatusIDs, []string{doing, todo, done}) {
+		t.Errorf("after the last shown column went: %+v", c)
+	}
 }

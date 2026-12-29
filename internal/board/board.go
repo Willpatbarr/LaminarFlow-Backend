@@ -558,7 +558,7 @@ func (s *Service) SetColumnStatuses(ctx context.Context, accountID, boardID, col
 
 /*
 ┌─ board ─────────────────────────────────────────
-│  deletes a column, unmapping its statuses
+│  deletes a column, moving its statuses to the first one left
 ├─ in ────────────────────────────────────────────
 │      ctx          context.Context
 │      accountID    string
@@ -569,8 +569,8 @@ func (s *Service) SetColumnStatuses(ctx context.Context, accountID, boardID, col
 │      error                      ErrNotFound · ErrColumnNotFound
 */
 
-// DeleteColumn leaves tickets alone: board_column_status cascades and nothing else
-// references the column. The statuses it held are simply on no column until mapped again.
+// DeleteColumn leaves tickets alone. The statuses the column held go to the end of the first
+// column left, so that no ticket leaves the board; only with no column left are they in none.
 func (s *Service) DeleteColumn(ctx context.Context, accountID, boardID, columnID string) (Result, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -601,6 +601,15 @@ func (s *Service) DeleteColumn(ctx context.Context, accountID, boardID, columnID
 	if _, err := tx.Exec(ctx,
 		`DELETE FROM board_column WHERE id = $1::uuid AND board_id = $2::uuid`, columnID, boardID); err != nil {
 		return Result{}, fmt.Errorf("board: delete column: %w", err)
+	}
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO board_column_status (board_column_id, status_id, team_id, position)
+		 SELECT c.id, o.id, c.team_id, o.ord +
+		        coalesce((SELECT max(m.position) FROM board_column_status m WHERE m.board_column_id = c.id), 0)
+		   FROM (SELECT id, team_id FROM board_column WHERE board_id = $1::uuid
+		          ORDER BY is_visible DESC, position, id LIMIT 1) c,
+		        unnest($2::uuid[]) WITH ORDINALITY AS o(id, ord)`, boardID, gone.StatusIDs); err != nil {
+		return Result{}, fmt.Errorf("board: rehome statuses: %w", err)
 	}
 
 	if res.Others, err = s.share(ctx, tx, b); err != nil {

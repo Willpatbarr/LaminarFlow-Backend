@@ -21,6 +21,16 @@ later: a board that stops being copied to.
 A column's statuses have an order of their own. It groups the column's tickets, and the first is
 what a ticket dropped there becomes.
 
+Every status is always in a column. A new one goes at the end of the first column that is not
+hidden, as do a deleted column's statuses and any that a save of the team's columns leaves out.
+Someone who adds a status sees it, and sees its tickets, without having to know that a status can
+be nowhere. Saving the columns also puts the team's statuses in the order they have there, column
+by column, so there is one order to arrange and not two.
+
+The one gap is `PUT /boards/{id}/columns/{column_id}/statuses`, which can still take a status out
+of its column: clients move one by taking it out of a column and then putting it in another, and
+a status put back in between would be refused as already mapped.
+
 ## Consequences
 
 * Saving the first time replaces any differences between a team's boards. `differ` in

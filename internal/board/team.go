@@ -6,9 +6,11 @@
 ║      TeamColumn                 struct
 ║      Service.TeamColumns        method
 ║      Service.SaveTeamColumns    method
+║      SavedColumns               struct
 ║      Fill                       func
 ║      ErrTeamNotFound            error
 ║      ErrTeamColumnsStale        error
+║      ErrNoTeamColumns           error
 ║      TeamColumnError            error
 ╠═ reached from ════════════════════════════════════════════════════════════════════════
 ║      internal/api      →  GET · PUT /api/v1/teams/{id}/board-columns
@@ -41,6 +43,9 @@ var (
 
 	// ErrTeamColumnsStale is a save made from a version that is no longer the stored one.
 	ErrTeamColumnsStale = errors.New("board: the team's columns have changed")
+
+	// ErrNoTeamColumns is a save with no column to hold the team's statuses.
+	ErrNoTeamColumns = errors.New("board: the team's statuses need a column")
 )
 
 // TeamColumnError is a column SaveTeamColumns refuses. Status is the index in its
@@ -72,6 +77,14 @@ type TeamColumns struct {
 	// columns, as they are, would change.
 	Boards int
 	Differ int
+}
+
+// SavedColumns is what a save did, for the answer and the change feed.
+type SavedColumns struct {
+	TeamColumns
+	WorkspaceID string
+	Boards      []Board       // every board of the team, as it now is
+	Statuses    []team.Status // those whose place in the team's order changed
 }
 
 func reachTeam(ctx context.Context, q querier, accountID, teamID string) error {
@@ -185,17 +198,19 @@ func boardsOf(ctx context.Context, q querier, teamID string) ([]Board, error) {
 │      version    int             the one the caller read
 │      columns    []TeamColumn    the whole list, in order
 ├─ out ───────────────────────────────────────────
-│      TeamColumns                as stored, version + 1
-│      []Board                    every board of the team, as it now is
+│      SavedColumns               as stored, version + 1
 │      error                      ErrTeamNotFound · ErrTeamColumnsStale
-│                                 *TeamColumnError
+│                                 ErrNoTeamColumns · *TeamColumnError
 */
 
 // SaveTeamColumns takes the whole list, because a status moving from one column to another
 // is one change and not two. The first save is what makes a team's boards share columns.
-func (s *Service) SaveTeamColumns(ctx context.Context, accountID, teamID string, version int, columns []TeamColumn) (TeamColumns, []Board, error) {
-	var out TeamColumns
-	var boards []Board
+//
+// A status the list leaves out goes in the first column: every status is always in one. The
+// team's own order of its statuses becomes the one they have here, column by column, which
+// is what "earlier" means to the GitHub rules and the order every list of them has.
+func (s *Service) SaveTeamColumns(ctx context.Context, accountID, teamID string, version int, columns []TeamColumn) (SavedColumns, error) {
+	var out SavedColumns
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := reachTeam(ctx, tx, accountID, teamID); err != nil {
 			return err
@@ -228,18 +243,28 @@ func (s *Service) SaveTeamColumns(ctx context.Context, accountID, teamID string,
 		if err := spread(ctx, tx, teamID); err != nil {
 			return err
 		}
-		if out, err = teamColumns(ctx, tx, teamID); err != nil {
+		if out.TeamColumns, err = teamColumns(ctx, tx, teamID); err != nil {
 			return err
 		}
-		boards, err = boardsOf(ctx, tx, teamID)
+		if out.Boards, err = boardsOf(ctx, tx, teamID); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `SELECT workspace_id::text FROM team WHERE id = $1::uuid`, teamID).Scan(&out.WorkspaceID); err != nil {
+			return fmt.Errorf("board: workspace: %w", err)
+		}
+		order := []string{}
+		for _, c := range columns {
+			order = append(order, c.StatusIDs...)
+		}
+		out.Statuses, err = team.PutStatusOrder(ctx, tx, teamID, order)
 
 		return err
 	})
 	if err != nil {
-		return TeamColumns{}, nil, err
+		return SavedColumns{}, err
 	}
 
-	return out, boards, nil
+	return out, nil
 }
 
 func touchTeam(ctx context.Context, tx pgx.Tx, teamID string) error {
@@ -251,7 +276,8 @@ func touchTeam(ctx context.Context, tx pgx.Tx, teamID string) error {
 	return nil
 }
 
-// checkTeamColumns refuses what cannot be stored, and lower-cases the ids.
+// checkTeamColumns refuses what cannot be stored, lower-cases the ids, and puts a status that
+// is in no column in the first.
 func checkTeamColumns(ctx context.Context, tx pgx.Tx, teamID string, columns []TeamColumn) ([]TeamColumn, error) {
 	statuses, err := team.Statuses(ctx, tx, teamID)
 	if err != nil {
@@ -295,6 +321,17 @@ func checkTeamColumns(ctx context.Context, tx pgx.Tx, teamID string, columns []T
 			c.StatusIDs[j] = id
 		}
 		out[i] = c
+	}
+
+	first := max(0, slices.IndexFunc(out, func(c TeamColumn) bool { return c.IsVisible }))
+	for _, st := range statuses {
+		if placed[st.ID] {
+			continue
+		}
+		if len(out) == 0 {
+			return nil, ErrNoTeamColumns
+		}
+		out[first].StatusIDs = append(out[first].StatusIDs, st.ID)
 	}
 
 	return out, nil

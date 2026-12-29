@@ -385,7 +385,7 @@ func registerBoards(api huma.API, svc *board.Service, feed ticketFeed, idem *ide
 		Method:      http.MethodDelete,
 		Path:        V1 + "/boards/{id}/columns/{column_id}",
 		Summary:     "Delete a column",
-		Description: "Its statuses are unmapped. Tickets are not touched. Announced as `board.updated`, carrying the board without the column.",
+		Description: "Its statuses go to the end of the first column left that is not hidden, so none is left without one. Tickets are not touched. Announced as `board.updated`, carrying the board without the column.",
 		Metadata:    needs(auth.TicketWrite),
 	}, func(ctx context.Context, in *columnInput) (*struct{}, error) {
 		me, _ := auth.FromContext(ctx)
