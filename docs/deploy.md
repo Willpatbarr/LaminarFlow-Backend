@@ -341,6 +341,7 @@ a particular machine.
 | Uploaded files path (host) | `FILES_HOST` | `./files` |
 | Uploaded files path (in the container) | `ATTACHMENT_DIR` | `data/files` in the binary, `/data/files` in the deployed stack |
 | Largest upload | `MAX_ATTACHMENT_BYTES` | `26214400` (25 MiB) |
+| GitHub polling | `GITHUB_TOKEN`, `GITHUB_REPOS`, `GITHUB_ACCOUNT` | unset, which is off |
 | Published interface | `APP_BIND` | `127.0.0.1` |
 | Image tag | `APP_IMAGE` | `laminarflow:dev` |
 

@@ -5,6 +5,7 @@
 ║      NewContext     func
 ║      FromContext    func
 ║      Via            func
+║      WithVia        func
 ╠═ reached from ════════════════════════════════════════════════════════════════════════
 ║      internal/api middleware  →  writes
 ║      every authenticated handler  →  reads
@@ -63,11 +64,25 @@ func FromContext(ctx context.Context) (Identity, bool) {
 │      browser session  →  nil, nil
 */
 
+// viaKey holds what the server itself is acting through, set by WithVia.
+type viaKey struct{}
+
+// WithVia marks writes the server makes on an account's behalf with no request behind them:
+// GitHub polling. They carry the label and no token id, which readers already show, since a
+// token whose row is gone looks the same.
+func WithVia(ctx context.Context, label string) context.Context {
+	return context.WithValue(ctx, viaKey{}, label)
+}
+
 // Via is what internal/activity and internal/comment store as via_token_id and
 // via_token_label (LFW-109): which token made a write, so a change an agent made with a
 // person's own token can be told apart from one the person made by hand. Only the id and
 // the label, never the prefix or any part of the secret.
 func Via(ctx context.Context) (id, label *string) {
+	if l, ok := ctx.Value(viaKey{}).(string); ok {
+		return nil, &l
+	}
+
 	who, ok := FromContext(ctx)
 	if !ok || who.TokenID == "" {
 		return nil, nil

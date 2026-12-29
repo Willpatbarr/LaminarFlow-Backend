@@ -10,18 +10,22 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/account"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/api"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/config"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/db"
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/github"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/migrate"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/realtime"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/search"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/storage"
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/ticket"
 	"github.com/Willpatbarr/LaminarFlow-Backend/migrations"
 	"github.com/Willpatbarr/LaminarFlow-Backend/web"
 )
@@ -93,10 +97,22 @@ func main() {
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
 
+	// Its own context, ended first on the way down, and waited for: a poll must not be
+	// writing when the pool closes.
+	pollCtx, stopPolling := context.WithCancel(context.Background())
+	var polling sync.WaitGroup
+	if cfg.GitHubEnabled() {
+		poller := github.NewPoller(github.NewClient(github.DefaultBaseURL, cfg.GitHubToken), github.NewService(pool),
+			ticket.NewService(pool), account.NewService(pool), api.NewGitHubAnnouncer(pool, hub), cfg.GitHubRepoList(), cfg.GitHubAccount)
+		log.Printf("github: following %s", strings.Join(cfg.GitHubRepoList(), ", "))
+		polling.Go(func() { poller.Run(pollCtx) })
+	}
+
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		<-stop
+		stopPolling()
 
 		// The hub first: http.Server.Shutdown does not wait for hijacked connections,
 		// so a WebSocket would otherwise outlive it.
@@ -112,12 +128,15 @@ func main() {
 	log.Printf("laminarflow backend listening on %s", srv.Addr)
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		log.Printf("serve: %v", err)
+		stopPolling()
+		polling.Wait()
 		hub.Close()
 		pool.Close()
 		os.Exit(1)
 	}
 
 	<-done
+	polling.Wait()
 }
 
 // ensureSchema brings the database up to date, or refuses to start.

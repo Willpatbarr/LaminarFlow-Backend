@@ -107,6 +107,7 @@ var eventPermission = map[string]auth.Permission{
 
 	realtime.TicketDocumentLinked:   auth.TicketRead,
 	realtime.TicketDocumentUnlinked: auth.TicketRead,
+	realtime.TicketGitHubUpdated:    auth.TicketRead,
 
 	realtime.CommentCreated: auth.TicketRead,
 	realtime.CommentUpdated: auth.TicketRead,
@@ -188,6 +189,8 @@ var eventAudience = map[string]func(realtime.Event) account.Scope{
 	// Both ends: someone who can see the ticket but not the document learns nothing of it.
 	realtime.TicketDocumentLinked:   audByTicketAndDocument,
 	realtime.TicketDocumentUnlinked: audByTicketAndDocument,
+
+	realtime.TicketGitHubUpdated: audByTicket,
 
 	realtime.CommentCreated: audByParent,
 	realtime.CommentUpdated: audByParent,
@@ -729,6 +732,32 @@ func (f ticketFeed) publishLink(ctx context.Context, kind, actorID, projectID, t
 		TicketID:   ticketID,
 		DocumentID: documentID,
 		ProjectID:  projectID,
+	})
+}
+
+// publishGitHub announces that a ticket's links on GitHub or their CI changed. No body: the
+// ticket itself did not change, and whoever shows this reads GET /tickets/{id}/github.
+func (f ticketFeed) publishGitHub(ctx context.Context, actorID string, t ticket.Ticket) {
+	if f.hub == nil || f.projects == nil {
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), feedTimeout)
+	defer cancel()
+
+	workspace, err := f.projects.WorkspaceID(ctx, t.ProjectID)
+	if err != nil {
+		log.Printf("realtime: no workspace for project %s, %s on ticket %s not published: %v",
+			t.ProjectID, realtime.TicketGitHubUpdated, t.ID, err)
+		return
+	}
+
+	f.hub.Publish(workspace, realtime.Event{
+		Type:      realtime.TicketGitHubUpdated,
+		ActorID:   actorID,
+		At:        time.Now().UTC(),
+		TicketID:  t.ID,
+		ProjectID: t.ProjectID,
 	})
 }
 

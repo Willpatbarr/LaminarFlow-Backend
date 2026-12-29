@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/auth"
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/realtime"
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/ticket"
 
 	"github.com/coder/websocket"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -192,6 +194,9 @@ func isoProbes() map[string]isoProbe {
 		"POST " + V1 + "/teams/list":                       {self: true, body: list},
 		"GET " + V1 + "/teams/{team}":                      {},
 		"PUT " + V1 + "/teams/{team}":                      {body: map[string]any{"name": "x"}},
+		"GET " + V1 + "/teams/{team}/github-log":           {},
+		"GET " + V1 + "/teams/{team}/github-rules":         {},
+		"PUT " + V1 + "/teams/{team}/github-rules":         {body: map[string]any{"mode": "live", "version": 0, "rules": []any{}}},
 		"GET " + V1 + "/teams/{team}/invite-code":          {},
 		"POST " + V1 + "/teams/{team}/invite-code/replace": {},
 		// A wrong code: the right one would join Bob, which is the feature, not a leak.
@@ -209,9 +214,16 @@ func isoProbes() map[string]isoProbe {
 		"PUT " + V1 + "/tickets/{ticket}":                    {body: ticketPut, header: [2]string{"If-Match", `"1"`}},
 		"POST " + V1 + "/tickets/{ticket}/documents":         {body: map[string]any{"document_id": "{b_doc}"}},
 		"DELETE " + V1 + "/tickets/{ticket}/documents/{doc}": {},
+		"GET " + V1 + "/tickets/{ticket}/github":             {},
 		"POST " + V1 + "/tickets/{ticket}/move":              {body: map[string]any{"status_id": "{status}"}},
 		"POST " + V1 + "/tickets/{ticket}/unarchive":         {},
 	}
+}
+
+// isoRule is a GitHub rule list of one, moving tickets from a status to another.
+func isoRule(to, from string) map[string]any {
+	return map[string]any{"mode": "test", "version": 0, "rules": []any{map[string]any{"trigger": "landed", "from": "listed",
+		"from_status_ids": []string{from}, "closing_only": false, "repo": "", "to_status_id": to, "enabled": true}}}
 }
 
 // isoSecondObjects are writes on Bob's own things that name one of Alice's: each must be
@@ -234,6 +246,8 @@ func isoSecondObjects() map[string]isoProbe {
 		"ticket milestone":  {method: http.MethodPut, path: V1 + "/tickets/{b_ticket}", body: ticketPut(map[string]any{"milestone_id": "{milestone}"})},
 		"create assignee":   {method: http.MethodPost, path: V1 + "/tickets", body: map[string]any{"project_id": "{b_project}", "title": "x", "assignee_id": "{alice}"}},
 		"create label":      {method: http.MethodPost, path: V1 + "/tickets", body: map[string]any{"project_id": "{b_project}", "title": "x", "label_ids": []string{"{label}"}}},
+		"github rule to":    {method: http.MethodPut, path: V1 + "/teams/{b_team}/github-rules", body: isoRule("{status}", "{b_status}")},
+		"github rule from":  {method: http.MethodPut, path: V1 + "/teams/{b_team}/github-rules", body: isoRule("{b_status}", "{status}")},
 		"move to status":    {method: http.MethodPost, path: V1 + "/tickets/{b_ticket}/move", body: map[string]any{"status_id": "{status}"}},
 		"move near ticket":  {method: http.MethodPost, path: V1 + "/tickets/{b_ticket}/move", body: map[string]any{"status_id": "{b_status}", "before_id": "{ticket}"}},
 		"link doc":          {method: http.MethodPost, path: V1 + "/tickets/{b_ticket}/documents", body: map[string]any{"document_id": "{doc}"}},
@@ -906,6 +920,10 @@ func (w *isoWorld) everyEvent(t *testing.T) {
 	do(http.MethodPut, V1+"/tickets/"+tk, map[string]any{"title": isoMark + " e2", "description": "", "status_id": nil, "assignee_id": nil})
 	do(http.MethodDelete, V1+"/tickets/"+tk, nil)
 	do(http.MethodPost, V1+"/tickets/"+tk+"/unarchive", nil)
+	// ticket.github_updated, which the poller publishes
+	hub, _ := muxHubs.Load(mux)
+	NewGitHubAnnouncer(w.f.pool, hub.(*realtime.Hub)).GitHubUpdated(context.Background(), w.alice.AccountID,
+		ticket.Ticket{ID: tk, ProjectID: ids["project"]})
 	// ticket.document_linked / _unlinked
 	do(http.MethodPost, V1+"/tickets/"+tk+"/documents", map[string]any{"document_id": ids["teamdoc"]})
 	do(http.MethodDelete, V1+"/tickets/"+tk+"/documents/"+ids["teamdoc"], nil)

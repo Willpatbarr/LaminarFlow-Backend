@@ -19,6 +19,6 @@ func TestNoProjectSQLOutsideThisPackage(t *testing.T) {
 		Tables:  []string{"project"},
 		Readers: []string{sqlguard.AnyReader},
 		// internal/api's tests store a project name from before LBE-75, which no service writes any more.
-		Fixtures: []string{"account", "api", "document", "migrate", "search", "setting", "ticket"},
+		Fixtures: []string{"account", "api", "document", "github", "migrate", "search", "setting", "ticket"},
 	})
 }

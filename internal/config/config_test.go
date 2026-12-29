@@ -11,7 +11,8 @@ import (
 func setEnv(t *testing.T, vars map[string]string) {
 	t.Helper()
 
-	for _, key := range []string{"PORT", "DATABASE_URL", "MIGRATE_ON_STARTUP", "FRONTEND_DIR", "ATTACHMENT_DIR", "MAX_ATTACHMENT_BYTES"} {
+	for _, key := range []string{"PORT", "DATABASE_URL", "MIGRATE_ON_STARTUP", "FRONTEND_DIR", "ATTACHMENT_DIR", "MAX_ATTACHMENT_BYTES",
+		"GITHUB_TOKEN", "GITHUB_REPOS", "GITHUB_ACCOUNT"} {
 		t.Setenv(key, vars[key])
 	}
 }
@@ -146,6 +147,41 @@ func TestLoadAttachmentSettings(t *testing.T) {
 		setEnv(t, map[string]string{"DATABASE_URL": base["DATABASE_URL"], "MAX_ATTACHMENT_BYTES": bad})
 		if _, err := Load(); err == nil {
 			t.Errorf("MAX_ATTACHMENT_BYTES=%q was accepted", bad)
+		}
+	}
+}
+
+func TestLoadGitHubSettings(t *testing.T) {
+	env := func(token, repos, account string) map[string]string {
+		return map[string]string{"DATABASE_URL": "postgres://localhost/db",
+			"GITHUB_TOKEN": token, "GITHUB_REPOS": repos, "GITHUB_ACCOUNT": account}
+	}
+
+	setEnv(t, env("", "", ""))
+	if cfg, err := Load(); err != nil || cfg.GitHubEnabled() {
+		t.Fatalf("unset: enabled %v, %v", cfg.GitHubEnabled(), err)
+	}
+
+	setEnv(t, env("tok", "o/one, o/two.x ,", "me@example.test"))
+	cfg, err := Load()
+	if err != nil || !cfg.GitHubEnabled() {
+		t.Fatalf("set: enabled %v, %v", cfg.GitHubEnabled(), err)
+	}
+	if got := cfg.GitHubRepoList(); len(got) != 2 || got[0] != "o/one" || got[1] != "o/two.x" {
+		t.Errorf("repos = %q", got)
+	}
+
+	for name, e := range map[string]map[string]string{
+		"no token":     env("", "o/r", "me@example.test"),
+		"no repos":     env("tok", "", "me@example.test"),
+		"only a comma": env("tok", ",", "me@example.test"),
+		"no account":   env("tok", "o/r", ""),
+		"a bare name":  env("tok", "repo", "me@example.test"),
+		"a path":       env("tok", "o/r/../../user", "me@example.test"),
+	} {
+		setEnv(t, e)
+		if _, err := Load(); err == nil {
+			t.Errorf("%s was accepted", name)
 		}
 	}
 }

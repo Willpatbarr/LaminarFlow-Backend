@@ -17,6 +17,7 @@ import (
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/auth"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/dashboard"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/export"
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/github"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/idempotency"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -30,6 +31,7 @@ type apiOptions struct {
 	dashboards *dashboard.Service
 	export     *export.Service
 	idem       *idempotency.Store
+	github     *github.Service
 }
 
 // WithExport enables the export endpoint's handler. Without it the route is still

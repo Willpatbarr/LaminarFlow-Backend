@@ -24,7 +24,8 @@ func TestNoTicketSQLOutsideThisPackage(t *testing.T) {
 		// them read (LMRBE-57); it writes nothing.
 		// internal/account reads ticket for the access fragments (ADR 0009): CanSeeTicket is
 		// the ticket's team, which the change feed's audience asks once per ticket event.
-		Readers: []string{"account", "attachment", "comment", "export", "search"},
+		// internal/github reads ticket to list a team's rule log by its tickets.
+		Readers: []string{"account", "attachment", "comment", "export", "github", "search"},
 		// A comment needs a ticket to hang off; an index row needs one to describe;
 		// and internal/account needs an assigned ticket to prove that deleting an
 		// account leaves the work and drops only the name. Those fixtures are
@@ -33,7 +34,7 @@ func TestNoTicketSQLOutsideThisPackage(t *testing.T) {
 		// code in these packages is still guarded.
 		//
 		// internal/api's tests store a ticket title from before LBE-75, which no service writes any more.
-		Fixtures: []string{"account", "api", "document", "migrate", "search"},
+		Fixtures: []string{"account", "api", "document", "github", "migrate", "search"},
 	})
 }
 

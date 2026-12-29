@@ -32,6 +32,10 @@ services:
       # Uploaded files (LAM-90) live on the volume below. State, like Postgres: back it up.
       ATTACHMENT_DIR: /data/files
       MAX_ATTACHMENT_BYTES: ${MAX_ATTACHMENT_BYTES:-26214400}
+      # GitHub polling (ADR 0010). Off unless all three are set in .env.
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      GITHUB_REPOS: ${GITHUB_REPOS:-}
+      GITHUB_ACCOUNT: ${GITHUB_ACCOUNT:-}
     volumes:
       # Host path is configurable for the same reason PGDATA_HOST is. The folder must be
       # writable by uid 65532 (the image's nonroot user): see docs/deploy.md.

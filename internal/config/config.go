@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strconv"
+	"strings"
 )
 
 // Config holds the settings the backend needs at startup.
@@ -35,7 +37,33 @@ type Config struct {
 
 	// MaxAttachmentBytes is the largest single upload the API accepts.
 	MaxAttachmentBytes int64
+
+	// GitHub polling (ADR 0010). All three or none: it is off when none is set.
+	// GitHubToken is read-only. GitHubRepos is "owner/name", comma-separated.
+	// GitHubAccount is the email of the LaminarFlow account polling acts as: it reaches
+	// that account's teams and no others.
+	GitHubToken   string
+	GitHubRepos   string
+	GitHubAccount string
 }
+
+// GitHubEnabled reports whether GitHub polling is configured.
+func (c Config) GitHubEnabled() bool { return c.GitHubToken != "" }
+
+// GitHubRepoList is GitHubRepos split up. Load has already checked each name.
+func (c Config) GitHubRepoList() []string {
+	var out []string
+	for _, r := range strings.Split(c.GitHubRepos, ",") {
+		if r = strings.TrimSpace(r); r != "" {
+			out = append(out, r)
+		}
+	}
+
+	return out
+}
+
+// repoName is owner/name in the characters GitHub allows, so a name can go into a URL path.
+var repoName = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$`)
 
 // DefaultAttachmentDir and DefaultMaxAttachmentBytes are the values used when the
 // environment says nothing.
@@ -62,6 +90,9 @@ func Load() (Config, error) {
 		MigrateOnStartup: os.Getenv("MIGRATE_ON_STARTUP") == "true",
 		FrontendDir:      os.Getenv("FRONTEND_DIR"),
 		AttachmentDir:    getenv("ATTACHMENT_DIR", DefaultAttachmentDir),
+		GitHubToken:      strings.TrimSpace(os.Getenv("GITHUB_TOKEN")),
+		GitHubRepos:      strings.TrimSpace(os.Getenv("GITHUB_REPOS")),
+		GitHubAccount:    strings.TrimSpace(os.Getenv("GITHUB_ACCOUNT")),
 	}
 
 	cfg.MaxAttachmentBytes = DefaultMaxAttachmentBytes
@@ -71,6 +102,20 @@ func Load() (Config, error) {
 			return Config{}, fmt.Errorf("MAX_ATTACHMENT_BYTES must be a positive integer, got %q", v)
 		}
 		cfg.MaxAttachmentBytes = n
+	}
+
+	// Half a configuration is a mistake worth stopping for: polling that is silently off
+	// looks exactly like GitHub having nothing to say.
+	repos := cfg.GitHubRepoList()
+	switch {
+	case cfg.GitHubToken == "" && cfg.GitHubRepos == "" && cfg.GitHubAccount == "":
+	case cfg.GitHubToken == "" || len(repos) == 0 || cfg.GitHubAccount == "":
+		return Config{}, errors.New("GITHUB_TOKEN, GITHUB_REPOS and GITHUB_ACCOUNT must be set together, or none of them")
+	}
+	for _, r := range repos {
+		if !repoName.MatchString(r) {
+			return Config{}, fmt.Errorf("GITHUB_REPOS must be owner/name, comma-separated, got %q", r)
+		}
 	}
 
 	if cfg.DatabaseURL == "" {
