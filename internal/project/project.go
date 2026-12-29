@@ -33,6 +33,7 @@ import (
 	"time"
 
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/account"
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/board"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/search"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/team"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/textlimit"
@@ -295,7 +296,7 @@ func attachBoards(ctx context.Context, q querier, projects []*Project) error {
 		                    FROM board_column_status bcs
 		                    JOIN status s ON s.id = bcs.status_id
 		                   WHERE bcs.board_column_id = c.id
-		                   ORDER BY s.position, s.id LIMIT 1), '')
+		                   ORDER BY bcs.position, s.position, s.id LIMIT 1), '')
 		   FROM (SELECT DISTINCT ON (project_id) id, project_id
 		           FROM board WHERE project_id = ANY($1::uuid[])
 		          ORDER BY project_id, created_at, id) b
@@ -447,6 +448,8 @@ func (s *Service) Rename(ctx context.Context, accountID, id, name string) (Proje
 //
 // A team created Bare has no statuses, so the board gets no columns. That is legal and
 // is what "a project with no board is legal" already implies one level down.
+//
+// When the team's boards share their columns (0062), the board gets those instead.
 func seedBoard(ctx context.Context, tx pgx.Tx, pr *Project) error {
 	statuses, err := team.Statuses(ctx, tx, pr.TeamID)
 	if err != nil {
@@ -460,6 +463,14 @@ func seedBoard(ctx context.Context, tx pgx.Tx, pr *Project) error {
 	).Scan(&pr.BoardID)
 	if err != nil {
 		return fmt.Errorf("project: seed board: %w", err)
+	}
+
+	filled, err := board.Fill(ctx, tx, pr.TeamID, pr.BoardID)
+	if err != nil {
+		return err
+	}
+	if filled {
+		return attachBoards(ctx, tx, []*Project{pr})
 	}
 
 	for _, st := range statuses {

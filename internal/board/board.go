@@ -128,7 +128,7 @@ type Board struct {
 ┃      Name        string
 ┃      Position    int         a hint, not a slot
 ┃      IsVisible   bool
-┃      StatusIDs   []string    in the statuses' own order
+┃      StatusIDs   []string    in the order their cards are shown
 */
 
 type Column struct {
@@ -145,6 +145,9 @@ type Column struct {
 type Result struct {
 	Column Column
 	Board  Board
+
+	// Others are the team's other boards, changed the same way because they share columns.
+	Others []Board
 }
 
 /*
@@ -211,6 +214,7 @@ type querier interface {
 // per status the team has, named and positioned after it and mapped to it. The ticket
 // does not say what an additional board starts with, and an empty board shows no cards
 // until columns are added by hand; the same start as the default is the least surprising.
+// When the team's boards share columns, it starts with those.
 func (s *Service) Create(ctx context.Context, accountID, projectID, name, groupBy string) (Board, error) {
 	if err := textlimit.Required("name", name, MaxNameLength); err != nil {
 		return Board{}, err
@@ -249,9 +253,15 @@ func (s *Service) Create(ctx context.Context, accountID, projectID, name, groupB
 		return Board{}, fmt.Errorf("board: create: %w", err)
 	}
 
-	statuses, err := team.Statuses(ctx, tx, teamID)
+	filled, err := Fill(ctx, tx, teamID, id)
 	if err != nil {
 		return Board{}, err
+	}
+	var statuses []team.Status
+	if !filled {
+		if statuses, err = team.Statuses(ctx, tx, teamID); err != nil {
+			return Board{}, err
+		}
 	}
 
 	// The column row comes first: board_column_status references board_column
@@ -593,6 +603,9 @@ func (s *Service) DeleteColumn(ctx context.Context, accountID, boardID, columnID
 		return Result{}, fmt.Errorf("board: delete column: %w", err)
 	}
 
+	if res.Others, err = s.share(ctx, tx, b); err != nil {
+		return Result{}, err
+	}
 	if res.Board, err = s.load(ctx, tx, accountID, boardID, false); err != nil {
 		return Result{}, err
 	}
@@ -613,7 +626,7 @@ func (s *Service) DeleteColumn(ctx context.Context, accountID, boardID, columnID
 │      boardID      string
 │      columnIDs    []string      the whole set, in order
 ├─ out ───────────────────────────────────────────
-│      Board
+│      Result       with no Column
 │      error        ErrNotFound · ErrColumnSetWrong
 ├─ example ───────────────────────────────────────
 │      [c, a, b]  →  positions 1, 2, 3
@@ -622,20 +635,21 @@ func (s *Service) DeleteColumn(ctx context.Context, accountID, boardID, columnID
 // ReorderColumns takes the complete ordered set for the reason aspect.Reorder gives: a
 // partial list would renumber some rows and leave others, which corrupts an ordering
 // rather than failing. The set check runs in the transaction that writes.
-func (s *Service) ReorderColumns(ctx context.Context, accountID, boardID string, columnIDs []string) (Board, error) {
+func (s *Service) ReorderColumns(ctx context.Context, accountID, boardID string, columnIDs []string) (Result, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return Board{}, fmt.Errorf("board: begin: %w", err)
+		return Result{}, fmt.Errorf("board: begin: %w", err)
 	}
 	defer tx.Rollback(ctx)
 
-	if _, err := s.lock(ctx, tx, accountID, boardID); err != nil {
-		return Board{}, err
+	b, err := s.lock(ctx, tx, accountID, boardID)
+	if err != nil {
+		return Result{}, err
 	}
 
 	cur, err := columnsOf(ctx, tx, boardID)
 	if err != nil {
-		return Board{}, err
+		return Result{}, err
 	}
 
 	want := make(map[string]bool, len(cur))
@@ -643,11 +657,11 @@ func (s *Service) ReorderColumns(ctx context.Context, accountID, boardID string,
 		want[c.ID] = true
 	}
 	if len(columnIDs) != len(cur) {
-		return Board{}, ErrColumnSetWrong
+		return Result{}, ErrColumnSetWrong
 	}
 	for _, id := range columnIDs {
 		if !uuidRE.MatchString(id) || !want[strings.ToLower(id)] {
-			return Board{}, ErrColumnSetWrong
+			return Result{}, ErrColumnSetWrong
 		}
 		delete(want, strings.ToLower(id))
 	}
@@ -656,26 +670,38 @@ func (s *Service) ReorderColumns(ctx context.Context, accountID, boardID string,
 		`UPDATE board_column c SET position = o.ord, updated_at = now()
 		   FROM unnest($2::uuid[]) WITH ORDINALITY AS o(id, ord)
 		  WHERE c.id = o.id AND c.board_id = $1::uuid`, boardID, columnIDs); err != nil {
-		return Board{}, fmt.Errorf("board: reorder: %w", err)
+		return Result{}, fmt.Errorf("board: reorder: %w", err)
 	}
 
+	others, err := s.share(ctx, tx, b)
+	if err != nil {
+		return Result{}, err
+	}
 	out, err := s.load(ctx, tx, accountID, boardID, false)
 	if err != nil {
-		return Board{}, err
+		return Result{}, err
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return Board{}, fmt.Errorf("board: commit: %w", err)
+		return Result{}, fmt.Errorf("board: commit: %w", err)
 	}
 
-	return out, nil
+	return Result{Board: out, Others: others}, nil
 }
 
 // lock proves the caller can reach the board and takes its row lock, which serialises
 // every write that changes what the board's columns hold.
 func (s *Service) lock(ctx context.Context, tx pgx.Tx, accountID, id string) (Board, error) {
-	var b Board
-	err := tx.QueryRow(ctx,
+	b, err := s.load(ctx, tx, accountID, id, false)
+	if err != nil {
+		return Board{}, err
+	}
+	// The team's columns first, always: see lockTeam.
+	if _, err := lockTeam(ctx, tx, b.TeamID); err != nil {
+		return Board{}, err
+	}
+
+	err = tx.QueryRow(ctx,
 		expand(`SELECT `+boardColumns+` FROM board b
 		         WHERE b.id = $1::uuid AND `+callerCanReach+` FOR UPDATE OF b`, "$2"),
 		id, accountID).Scan(b.dest()...)
@@ -784,9 +810,9 @@ func mapStatuses(ctx context.Context, tx pgx.Tx, columnID, teamID string, status
 	}
 
 	if _, err := tx.Exec(ctx,
-		`INSERT INTO board_column_status (board_column_id, status_id, team_id)
-		 SELECT $1::uuid, s, $3::uuid FROM unnest($2::uuid[]) AS s
-		 ON CONFLICT (board_column_id, status_id) DO NOTHING`,
+		`INSERT INTO board_column_status (board_column_id, status_id, team_id, position)
+		 SELECT $1::uuid, o.id, $3::uuid, o.ord FROM unnest($2::uuid[]) WITH ORDINALITY AS o(id, ord)
+		 ON CONFLICT (board_column_id, status_id) DO UPDATE SET position = excluded.position`,
 		columnID, statusIDs, teamID); err != nil {
 		return fmt.Errorf("board: map statuses: %w", err)
 	}
@@ -817,11 +843,19 @@ func (s *Service) finish(ctx context.Context, tx pgx.Tx, accountID, boardID, col
 	if err != nil {
 		return Result{}, err
 	}
+	others, err := s.share(ctx, tx, b)
+	if err != nil {
+		return Result{}, err
+	}
+	b, err = s.load(ctx, tx, accountID, boardID, false)
+	if err != nil {
+		return Result{}, err
+	}
 
 	var res Result
 	for _, c := range b.Columns {
 		if c.ID == columnID {
-			res = Result{Column: c, Board: b}
+			res = Result{Column: c, Board: b, Others: others}
 		}
 	}
 	if res.Column.ID == "" {
@@ -872,8 +906,8 @@ func columnsOf(ctx context.Context, q querier, boardID string) ([]Column, error)
 }
 
 // attachColumns fills Columns on every board in two statements: the columns, then their
-// statuses. Both are ordered as the tables define - (position, id) for columns, and the
-// status's own (position, id) for the ids - so a board reads the same through any path.
+// statuses. Both are ordered as the tables define - (position, id) for columns, and each
+// status's place in its column for the ids - so a board reads the same through any path.
 func attachColumns(ctx context.Context, q querier, boards []Board) error {
 	if len(boards) == 0 {
 		return nil
@@ -917,7 +951,7 @@ func attachColumns(ctx context.Context, q querier, boards []Board) error {
 		   JOIN board_column c ON c.id = bcs.board_column_id
 		   JOIN status s ON s.id = bcs.status_id
 		  WHERE c.board_id = ANY($1::uuid[])
-		  ORDER BY s.position, s.id`, ids)
+		  ORDER BY bcs.position, s.position, s.id`, ids)
 	if err != nil {
 		return fmt.Errorf("board: column statuses: %w", err)
 	}

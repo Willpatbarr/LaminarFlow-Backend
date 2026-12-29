@@ -45,6 +45,7 @@ Scope column: the permission a token needs. `T` = `ticket:`, `A` = `aspect:`, `P
 | Create / list / edit / archive epic | `sync/entities/hierarchy.ts` | `POST /epics`, `POST /epics/list`, `GET`, `PUT`, `DELETE /epics/{id}` | T write / read |
 | Same for sprints and milestones | `sync/entities/hierarchy.ts` | `/sprints`, `/milestones` (same shapes) | T write / read |
 | Create / rename / delete labels | `sync/entities/label.ts` | `POST /labels`, `POST /labels/list`, `GET`, `PUT`, `DELETE /labels/{id}` | T write / read |
+| The board columns a team shares: add, rename, order, hide, delete, and the statuses in each | `features/teams` | `GET`, `PUT /teams/{id}/board-columns` | M read / write |
 | What GitHub does to tickets: the rules, off / test / live, and what they did | none yet | `GET`, `PUT /teams/{id}/github-rules`, `GET /teams/{id}/github-log` | M read / write; the log is T read |
 | A ticket's branches, pull requests, commits and CI | none yet | `GET /tickets/{id}/github` | T read |
 | Boards: create, rename, delete, column rename/visibility, column statuses, reorder | `sync/entities/board.ts` | `POST /projects/{id}/boards`, `POST /boards/list`, `GET`, `PUT`, `DELETE /boards/{id}`, `PUT .../columns/{id}`, `PUT .../columns/{id}/statuses`, `POST .../columns/reorder` | T write / read |

@@ -126,6 +126,7 @@ func NewHumaAPI(mux *http.ServeMux, authSvc *auth.Service, ticketSvc *ticket.Ser
 	registerAccounts(api, accountSvc, hub)
 	registerMembers(api, accountSvc)
 	registerBoards(api, boardSvc, ticketFeed{hub: hub, projects: projSvc}, ao.idem)
+	registerTeamColumns(api, boardSvc, ticketFeed{hub: hub, projects: projSvc})
 	registerEpics(api, epicSvc, ticketFeed{hub: hub, projects: projSvc}, ao.idem)
 	registerSprints(api, sprintSvc, ticketSvc, ticketFeed{hub: hub, projects: projSvc}, ao.idem)
 	registerMilestones(api, milestoneSvc, ticketFeed{hub: hub, projects: projSvc}, ao.idem)
