@@ -161,6 +161,7 @@ func isoProbes() map[string]isoProbe {
 		"DELETE " + V1 + "/projects/{project}":             {},
 		"GET " + V1 + "/projects/{project}":                {},
 		"GET " + V1 + "/projects/{project}/delete-preview": {},
+		"GET " + V1 + "/projects/{project}/github":         {},
 		"PUT " + V1 + "/projects/{project}":                {body: map[string]any{"name": "x"}},
 		"POST " + V1 + "/projects/{project}/boards":        {body: map[string]any{"name": "x"}},
 

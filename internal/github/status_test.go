@@ -3,6 +3,8 @@ package github
 import (
 	"context"
 	"errors"
+	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -63,10 +65,29 @@ func TestTicketStatus(t *testing.T) {
 	if s := read(); s.CI != CIIsFailing {
 		t.Errorf("after it failed: %+v", s)
 	}
+	// The project's says the same, and has only tickets with something on GitHub.
+	w.ticket(t)
+	all, err := store.ProjectStatus(ctx, w.me, w.project)
+	if err != nil || len(all) != 1 || !reflect.DeepEqual(all[id], read()) {
+		t.Errorf("the project's: %+v, %v", all, err)
+	}
 	want(t, w.refreshed, id, id)
+
+	if s, err := store.TicketStatus(ctx, w.me, strings.ToUpper(id)); err != nil || s.CI != CIIsFailing {
+		t.Errorf("asked for in capitals: %+v, %v", s, err)
+	}
 
 	hidden := w.one(t, `SELECT t.id::text FROM ticket t WHERE t.title = 'Hidden'`)
 	if _, err := store.TicketStatus(ctx, w.me, hidden); !errors.Is(err, ErrTicketNotFound) {
 		t.Errorf("another team's ticket: %v", err)
+	}
+	theirs := w.one(t, `SELECT project_id::text FROM ticket WHERE id = $1::uuid`, hidden)
+	if _, err := store.ProjectStatus(ctx, w.me, theirs); !errors.Is(err, ErrProjectNotFound) {
+		t.Errorf("another team's project: %v", err)
+	}
+
+	w.exec(t, `UPDATE ticket SET archived_at = now() WHERE id = $1::uuid`, id)
+	if all, err := store.ProjectStatus(ctx, w.me, w.project); err != nil || len(all) != 0 {
+		t.Errorf("with the ticket archived: %+v, %v", all, err)
 	}
 }

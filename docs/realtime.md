@@ -284,8 +284,9 @@ or unarchiving either end publishes its own `*.archived` / `*.unarchived` and le
 `ticket.github_updated` says a ticket's branches, pull requests, commits or CI runs on GitHub changed
 (ADR 0010). It carries `type`, `ticket_id`, `project_id`, `actor_id` (the account GitHub is followed
 as) and `at`, and has **no** `version` or `ticket`: the ticket itself did not change. If you are showing
-that ticket's GitHub status, read `GET /tickets/{id}/github` again; otherwise ignore it. At most one
-per ticket per poll. A ticket that a GitHub rule moved publishes `ticket.updated` like any other move,
+that ticket's GitHub status, read `GET /tickets/{id}/github` again; if you are showing its project's
+board, `GET /projects/{id}/github`, once for a run of events; otherwise ignore it. At most one per ticket
+per poll. A ticket that a GitHub rule moved publishes `ticket.updated` like any other move,
 and its `activity.created` has a `via_token` of `{"id": null, "label": "GitHub"}`.
 
 ## Comment events (LAM-99)
