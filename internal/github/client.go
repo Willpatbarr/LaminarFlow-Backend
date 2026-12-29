@@ -6,6 +6,7 @@
 ║      Push · Pull · Commit · Run
 ║      Page            struct
 ║      RateLimited     error
+║      ErrGone         error
 ╠═ reached from ════════════════════════════════════════════════════════════════════════
 ║      the poller  →  one call per feed, per repository, per poll
 ╚═══════════════════════════════════════════════════════════════════════════════════════
@@ -23,6 +24,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -54,6 +56,9 @@ type RateLimited struct {
 func (e *RateLimited) Error() string {
 	return "github: rate limited until " + e.Until.UTC().Format(time.RFC3339)
 }
+
+// ErrGone is a 404: not there, or not this token's to see. GitHub does not say which.
+var ErrGone = errors.New("404 Not Found (missing, or the token has no access)")
 
 // Push is one change to a branch, from the repository's activity feed. After is all zeros
 // when the branch was deleted.
@@ -133,6 +138,7 @@ type Page[T any] struct {
 ┃      Pushes(ctx, repo, etag, seen)        →  Page[Push], error
 ┃      Pulls(ctx, repo, etag, seen)         →  Page[Pull], error
 ┃      Commits(ctx, repo, etag, seen)       →  Page[Commit], error
+┃      Between(ctx, repo, base, head)       →  Page[Commit], error
 ┃      Runs(ctx, repo, etag, seen)          →  Page[Run], error
 ┣━ created by ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ┃      NewClient                             one per process
@@ -180,6 +186,23 @@ func (c *Client) Pulls(ctx context.Context, repo, etag string, seen func(Pull) b
 // Commits reads the default branch.
 func (c *Client) Commits(ctx context.Context, repo, etag string, seen func(Commit) bool) (Page[Commit], error) {
 	return read(ctx, c, "/repos/"+repo+"/commits", nil, etag, seen, plain[Commit])
+}
+
+// Between is what head has that base has not, newest first like the feeds. ErrGone when
+// either is no longer in the repository.
+func (c *Client) Between(ctx context.Context, repo, base, head string) (Page[Commit], error) {
+	page, err := read(ctx, c, "/repos/"+repo+"/compare/"+base+"..."+head, nil, "", func(Commit) bool { return false },
+		func(raw json.RawMessage) ([]Commit, error) {
+			var out struct {
+				Commits []Commit `json:"commits"`
+			}
+			err := json.Unmarshal(raw, &out)
+
+			return out.Commits, err
+		})
+	slices.Reverse(page.Items) // GitHub gives this one oldest first
+
+	return page, err
 }
 
 // Runs reads workflow runs, most recently started first.
@@ -279,6 +302,9 @@ func (c *Client) get(ctx context.Context, target, etag string, into any) (result
 
 	case limited(resp):
 		return result{}, &RateLimited{Until: retryAt(resp.Header, time.Now())}
+
+	case resp.StatusCode == http.StatusNotFound:
+		return result{}, fmt.Errorf("github: GET %s: %w", path, ErrGone)
 
 	case resp.StatusCode != http.StatusOK:
 		// The status and path only: a body can echo things that do not belong in a log.

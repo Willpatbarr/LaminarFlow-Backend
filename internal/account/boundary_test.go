@@ -27,7 +27,7 @@ func TestNoAccountSQLOutsideThisPackage(t *testing.T) {
 		// setup for a test about something else. Production code in all of them
 		// is guarded exactly as before, which is what keeps this from being a
 		// back door - and is the half worth probing when this rule changes.
-		Fixtures: []string{"auth", "aspect", "document", "migrate", "setting", "team", "ticket"},
+		Fixtures: []string{"auth", "aspect", "document", "github", "migrate", "setting", "team", "ticket"},
 	})
 }
 
@@ -47,7 +47,7 @@ func TestNoWorkspaceSQLOutsideThisPackage(t *testing.T) {
 		Owner:    "account",
 		Tables:   []string{"workspace"},
 		Readers:  []string{sqlguard.AnyReader},
-		Fixtures: []string{"api", "aspect", "document", "migrate", "setting", "team", "ticket"},
+		Fixtures: []string{"api", "aspect", "document", "github", "migrate", "setting", "team", "ticket"},
 	})
 }
 
@@ -68,6 +68,6 @@ func TestNoMembershipSQLOutsideThisPackage(t *testing.T) {
 		Tables:  []string{"workspace_member", "team_member"},
 		Readers: []string{"export"},
 		// The packages whose tests make a member, a teammate or an outsider by hand.
-		Fixtures: []string{"api", "aspect", "document", "migrate", "search", "setting", "team", "ticket"},
+		Fixtures: []string{"api", "aspect", "document", "github", "migrate", "search", "setting", "team", "ticket"},
 	})
 }

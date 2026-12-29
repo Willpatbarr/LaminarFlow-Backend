@@ -27,7 +27,9 @@ catch what was sent while the server was down.
 Branch pushes, pull requests, commits on the default branch, and workflow runs. Pushes come
 from the repository activity feed rather than from CI runs, because a repository may run CI
 only on `main`. `github_feed` keeps a cursor per feed, and a read pages back until it reaches
-it, up to ten pages, so downtime loses nothing short of 500 items.
+it, up to ten pages, so downtime loses nothing short of 500 items. The commit feed is the
+exception: GitHub lists commits by date, so a branch of older commits merged today sits below
+ones already read. There the server asks what lies between the last commit seen and the newest.
 
 A feed read for the first time records links and CI but no events. Connecting a repository
 does not replay its history onto the board.
@@ -58,5 +60,5 @@ server refuses to start: polling that is quietly off looks just like GitHub bein
 * News arrives up to a minute late.
 * One token and one account serve the whole server. A second person's private repositories
   need the token to reach them.
-* Force-pushing the default branch can hide commits from the cursor. The read then goes back
-  the full ten pages, and events already recorded are not repeated.
+* Force-pushing the default branch can remove the last commit seen. The newest fifty are then
+  linked instead, without events: old work under new shas is not news.

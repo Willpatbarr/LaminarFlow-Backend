@@ -410,3 +410,36 @@ func TestUpdatingATitleReindexesIt(t *testing.T) {
 		t.Errorf("index rows = %d, want exactly 1 - the old row was not cleared", n)
 	}
 }
+
+// ByIdentifier is how a machine finds a ticket from what a person wrote, so it answers only
+// when there is exactly one the account can see.
+func TestByIdentifier(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	if _, err := w.pool.Exec(ctx, `UPDATE project SET key = 'QQZ' WHERE id = $1::uuid`, w.project); err != nil {
+		t.Fatal(err)
+	}
+	tk, err := w.svc.Create(ctx, w.member, ticket.CreateParams{ProjectID: w.project, Title: "Find me"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got, err := w.svc.ByIdentifier(ctx, w.member, strings.ToLower(*tk.Identifier)); err != nil || got.ID != tk.ID {
+		t.Errorf("lower case: %v, %v", got.ID, err)
+	}
+	for _, bad := range []string{"QQZ-999", "QQZ", "QQZ-", "QQZ-x", "QQZ-99999999999", ""} {
+		if _, err := w.svc.ByIdentifier(ctx, w.member, bad); !errors.Is(err, ticket.ErrNotFound) {
+			t.Errorf("%q: %v, want ErrNotFound", bad, err)
+		}
+	}
+	if _, err := w.svc.ByIdentifier(ctx, w.outsid, *tk.Identifier); !errors.Is(err, ticket.ErrNotFound) {
+		t.Errorf("outsider: %v, want ErrNotFound", err)
+	}
+
+	if _, err := w.svc.Archive(ctx, w.member, tk.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.svc.ByIdentifier(ctx, w.member, *tk.Identifier); !errors.Is(err, ticket.ErrNotFound) {
+		t.Errorf("archived: %v, want ErrNotFound", err)
+	}
+}

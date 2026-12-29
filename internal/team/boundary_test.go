@@ -36,7 +36,7 @@ func TestNoTeamSQLOutsideThisPackage(t *testing.T) {
 		// half to probe when this list changes.
 		//
 		// internal/api's tests store a team or status name from before LBE-75, which no service writes any more.
-		Fixtures: []string{"account", "api", "aspect", "document", "migrate", "search", "setting", "ticket"},
+		Fixtures: []string{"account", "api", "aspect", "document", "github", "migrate", "search", "setting", "ticket"},
 	})
 }
 

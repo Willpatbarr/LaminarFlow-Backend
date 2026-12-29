@@ -33,7 +33,7 @@ func TestNoTicketSQLOutsideThisPackage(t *testing.T) {
 		// code in these packages is still guarded.
 		//
 		// internal/api's tests store a ticket title from before LBE-75, which no service writes any more.
-		Fixtures: []string{"account", "api", "document", "migrate", "search"},
+		Fixtures: []string{"account", "api", "document", "github", "migrate", "search"},
 	})
 }
 

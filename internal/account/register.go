@@ -222,6 +222,21 @@ func (s *Service) Profile(ctx context.Context, accountID string) (Profile, error
 	return p, nil
 }
 
+// IDByEmail is the account with an email, in any letter case. For the server's own
+// configuration (GITHUB_ACCOUNT), never for a request: it says whether an email is taken.
+func (s *Service) IDByEmail(ctx context.Context, email string) (string, error) {
+	var id string
+	err := s.pool.QueryRow(ctx, `SELECT id::text FROM account WHERE lower(email) = lower($1)`, email).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("account: by email: %w", err)
+	}
+
+	return id, nil
+}
+
 /*
 ┌─ account ───────────────────────────────────────
 │  the name a client shows for someone else's edit
