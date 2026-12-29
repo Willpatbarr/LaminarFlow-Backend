@@ -213,7 +213,7 @@ func TestExportFileNamesArePluralTableNames(t *testing.T) {
 	want := []string{
 		"accounts.json", "activities.json", "aspect_type_fields.json", "aspect_types.json", "attachments.json",
 		"board_column_statuses.json", "board_columns.json", "boards.json", "comment_reviewers.json", "comments.json",
-		"dashboards.json", "document_folders.json", "documents.json", "epics.json", "idempotency_keys.json",
+		"dashboards.json", "document_folders.json", "documents.json", "epics.json", "github_events.json", "github_links.json", "idempotency_keys.json",
 		"labels.json", "milestones.json", "projects.json", "saved_views.json", "search_index_versions.json",
 		"settings.json", "sprints.json", "statuses.json", "team_members.json", "teams.json", "ticket_counters.json",
 		"ticket_documents.json", "ticket_labels.json", "ticket_sprints.json", "tickets.json",

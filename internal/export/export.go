@@ -37,6 +37,10 @@ var skipTables = map[string]bool{
 	// An invite code grants a team to whoever holds it, so it is a credential too (ADR 0009):
 	// never in any export, the operator's included.
 	"team_invite_code": true,
+	// What the GitHub poller read last (0059). It is about repositories rather than anyone's
+	// teams, so it has no scope to export by, and polling reads it again.
+	"github_feed": true,
+	"github_run":  true,
 }
 
 // dropColumns are removed from a table that is exported. A password hash is a credential
@@ -88,6 +92,8 @@ var scopeRules = map[string]string{
 	"document":             `t.id IN ` + inDocuments,
 	"document_folder":      byProject,
 	"epic":                 byProject,
+	"github_event":         byTicket,
+	"github_link":          byTicket,
 	"idempotency_key":      byCallerAccount,
 	"label":                byTeam,
 	"milestone":            byProject,
