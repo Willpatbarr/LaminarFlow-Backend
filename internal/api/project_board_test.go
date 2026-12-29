@@ -94,7 +94,7 @@ func TestAProjectReportsItsOldestBoardAsItIsNow(t *testing.T) {
 	first := f.boards(t)[0]
 	second := f.newBoard(t, "Second")
 
-	// The first column takes no status, the second both of theirs, in status order.
+	// The first column takes no status, the second both of theirs, in the order sent.
 	for i, ids := range [][]string{{}, {statuses[1].ID, statuses[0].ID}} {
 		path := V1 + "/boards/" + first.ID + "/columns/" + first.Columns[i].ID + "/statuses"
 		if rec := call(t, f.mux, http.MethodPut, path, map[string]any{"status_ids": ids}, f.willC); rec.Code != http.StatusOK {
@@ -106,7 +106,7 @@ func TestAProjectReportsItsOldestBoardAsItIsNow(t *testing.T) {
 	if got.BoardID == nil || *got.BoardID != first.ID || len(got.Columns) != 3 {
 		t.Fatalf("project %+v, want board %s with 3 columns", got, first.ID)
 	}
-	for i, want := range []string{"", statuses[0].ID, statuses[2].ID} {
+	for i, want := range []string{"", statuses[1].ID, statuses[2].ID} {
 		if c := got.Columns[i]; c.ID != first.Columns[i].ID || c.StatusID != want {
 			t.Errorf("column %d = %+v, want %s holding %q", i, c, first.Columns[i].ID, want)
 		}

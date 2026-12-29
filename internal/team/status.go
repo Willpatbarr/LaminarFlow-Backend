@@ -219,7 +219,15 @@ func (s *Service) CreateStatus(ctx context.Context, accountID, teamID string, p 
 // joinBoards maps a new status on every board of the team (LAM-202); see CreateStatus.
 // Each board is locked while it is written, in id order, so two concurrent creates
 // cannot both append a column at the same position.
+//
+// Boards that share the team's columns (0062) are all alike, so each comes to the same
+// answer as the team's own columns do, which are written first and are the lock.
 func joinBoards(ctx context.Context, tx pgx.Tx, teamID string, st Status) ([]ColumnRef, error) {
+	teamColumn, err := joinTeamColumns(ctx, tx, teamID, st)
+	if err != nil {
+		return nil, err
+	}
+
 	rows, err := tx.Query(ctx,
 		`SELECT id::text FROM board WHERE team_id = $1::uuid ORDER BY id FOR UPDATE`, teamID)
 	if err != nil {
@@ -252,18 +260,19 @@ func joinBoards(ctx context.Context, tx pgx.Tx, teamID string, st Status) ([]Col
 			  LIMIT 1`, boardID, st.Category, st.ID).Scan(&colID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			err = tx.QueryRow(ctx,
-				`INSERT INTO board_column (board_id, team_id, name, position)
+				`INSERT INTO board_column (board_id, team_id, name, position, team_column_id)
 				 SELECT $1::uuid, $2::uuid, $3,
-				        coalesce((SELECT max(c.position) FROM board_column c WHERE c.board_id = $1::uuid), 0) + 1
-				 RETURNING id::text`, boardID, teamID, st.Name).Scan(&colID)
+				        coalesce((SELECT max(c.position) FROM board_column c WHERE c.board_id = $1::uuid), 0) + 1, $4::uuid
+				 RETURNING id::text`, boardID, teamID, st.Name, teamColumn).Scan(&colID)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("team: find board column: %w", err)
 		}
 
 		if _, err := tx.Exec(ctx,
-			`INSERT INTO board_column_status (board_column_id, status_id, team_id)
-			 VALUES ($1::uuid, $2::uuid, $3::uuid)
+			`INSERT INTO board_column_status (board_column_id, status_id, team_id, position)
+			 SELECT $1::uuid, $2::uuid, $3::uuid,
+			        coalesce((SELECT max(m.position) FROM board_column_status m WHERE m.board_column_id = $1::uuid), 0) + 1
 			 ON CONFLICT (board_column_id, status_id) DO NOTHING`, colID, st.ID, teamID); err != nil {
 			return nil, fmt.Errorf("team: map new status: %w", err)
 		}
@@ -271,6 +280,48 @@ func joinBoards(ctx context.Context, tx pgx.Tx, teamID string, st Status) ([]Col
 	}
 
 	return touched, nil
+}
+
+// joinTeamColumns puts a new status in the team's shared columns by joinBoards' rule.
+// Returns the column it had to make, nil when it found one or the team shares none.
+func joinTeamColumns(ctx context.Context, tx pgx.Tx, teamID string, st Status) (made *string, err error) {
+	tag, err := tx.Exec(ctx,
+		`UPDATE team_board SET version = version + 1, updated_at = now() WHERE team_id = $1::uuid`, teamID)
+	if err != nil {
+		return nil, fmt.Errorf("team: lock columns: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return nil, nil
+	}
+
+	var id string
+	err = tx.QueryRow(ctx,
+		`SELECT c.id::text
+		   FROM team_column c
+		   JOIN team_column_status m ON m.team_column_id = c.id
+		   JOIN status s ON s.id = m.status_id
+		  WHERE c.team_id = $1::uuid AND s.category = $2
+		  ORDER BY c.position, c.id LIMIT 1`, teamID, st.Category).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = tx.QueryRow(ctx,
+			`INSERT INTO team_column (team_id, name, position)
+			 SELECT $1::uuid, $2, coalesce((SELECT max(c.position) FROM team_column c WHERE c.team_id = $1::uuid), 0) + 1
+			 RETURNING id::text`, teamID, st.Name).Scan(&id)
+		made = &id
+	}
+	if err != nil {
+		return nil, fmt.Errorf("team: find team column: %w", err)
+	}
+
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO team_column_status (team_id, team_column_id, status_id, position)
+		 SELECT $1::uuid, $2::uuid, $3::uuid,
+		        coalesce((SELECT max(m.position) FROM team_column_status m WHERE m.team_column_id = $2::uuid), 0) + 1`,
+		teamID, id, st.ID); err != nil {
+		return nil, fmt.Errorf("team: map team column: %w", err)
+	}
+
+	return made, nil
 }
 
 // UpdateStatus changes the fields given. Returns the workspace for the change feed.

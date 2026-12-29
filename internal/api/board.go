@@ -48,8 +48,8 @@ type columnBody struct {
 	BoardID   string   `json:"board_id"`
 	Name      string   `json:"name" doc:"The column's own label. Not a status name: one column may hold several statuses."`
 	Position  int      `json:"position" doc:"An ordering hint, not a slot. Duplicates are legal; ties read in id order."`
-	IsVisible bool     `json:"is_visible" doc:"Whether the board shows the column. Stored per board, because a column belongs to one board."`
-	StatusIDs []string `json:"status_ids" doc:"The statuses whose tickets this column shows. A status is in at most one column of a board."`
+	IsVisible bool     `json:"is_visible" doc:"Whether the board shows the column."`
+	StatusIDs []string `json:"status_ids" doc:"The statuses whose tickets this column shows, in the order their tickets are grouped. A status is in at most one column of a board."`
 }
 
 type boardBody struct {
@@ -211,7 +211,7 @@ func registerBoards(api huma.API, svc *board.Service, feed ticketFeed, idem *ide
 		Method:      http.MethodPost,
 		Path:        V1 + "/projects/{id}/boards",
 		Summary:     "Create a board on a project",
-		Description: "Starts with one column per status the team has, each mapped to its status, like the board a project is created with. " +
+		Description: "Starts with one column per status the team has, each mapped to its status, like the board a project is created with, or with the team's columns when its boards share them (`/teams/{id}/board-columns`). " +
 			"Many boards per project; none is privileged. Announced as `board.created`.",
 		Metadata: needs(auth.TicketWrite),
 	}, func(ctx context.Context, in *createBoardInput) (*createdOutput[boardBody], error) {
@@ -331,6 +331,7 @@ func registerBoards(api huma.API, svc *board.Service, feed ticketFeed, idem *ide
 
 		if !replayed {
 			feed.publishColumn(res.Board.WorkspaceID, me.AccountID, res)
+			feed.publishBoards(me.AccountID, res.Others)
 		}
 
 		return created(in.key(), replayed, asColumnBody(res.Column)), nil
@@ -341,7 +342,7 @@ func registerBoards(api huma.API, svc *board.Service, feed ticketFeed, idem *ide
 		Method:      http.MethodPut,
 		Path:        V1 + "/boards/{id}/columns/{column_id}",
 		Summary:     "Rename a column or show or hide it",
-		Description: "Each member is optional and an omitted one is left alone. `is_visible` is stored on the column, which belongs to one board, so hiding it affects that board only. Announced as `board.column.updated`.",
+		Description: "Each member is optional and an omitted one is left alone. `is_visible` is stored on the column, which belongs to one board, so hiding it affects that board only, unless the team's boards share columns. Announced as `board.column.updated`.",
 		Metadata:    needs(auth.TicketWrite),
 	}, func(ctx context.Context, in *updateColumnInput) (*columnOutput, error) {
 		me, _ := auth.FromContext(ctx)
@@ -352,6 +353,7 @@ func registerBoards(api huma.API, svc *board.Service, feed ticketFeed, idem *ide
 		}
 
 		feed.publishColumn(res.Board.WorkspaceID, me.AccountID, res)
+		feed.publishBoards(me.AccountID, res.Others)
 
 		return &columnOutput{Body: asColumnBody(res.Column)}, nil
 	})
@@ -361,7 +363,7 @@ func registerBoards(api huma.API, svc *board.Service, feed ticketFeed, idem *ide
 		Method:      http.MethodPut,
 		Path:        V1 + "/boards/{id}/columns/{column_id}/statuses",
 		Summary:     "Set the statuses a column holds",
-		Description: "The full set for this column; an empty list unmaps every status. A status outside the board's team is a 422 `status_not_found`; " +
+		Description: "The full set for this column, in order; an empty list unmaps every status. A status outside the board's team is a 422 `status_not_found`; " +
 			"one another column of this board holds is a 422 `status_already_mapped`, both at `body.status_ids`. Announced as `board.column.updated`.",
 		Metadata: needs(auth.TicketWrite),
 	}, func(ctx context.Context, in *setColumnStatusesInput) (*columnOutput, error) {
@@ -373,6 +375,7 @@ func registerBoards(api huma.API, svc *board.Service, feed ticketFeed, idem *ide
 		}
 
 		feed.publishColumn(res.Board.WorkspaceID, me.AccountID, res)
+		feed.publishBoards(me.AccountID, res.Others)
 
 		return &columnOutput{Body: asColumnBody(res.Column)}, nil
 	})
@@ -393,6 +396,7 @@ func registerBoards(api huma.API, svc *board.Service, feed ticketFeed, idem *ide
 		}
 
 		feed.publishBoard(res.Board.WorkspaceID, realtime.BoardUpdated, me.AccountID, res.Board)
+		feed.publishBoards(me.AccountID, res.Others)
 
 		return nil, nil
 	})
@@ -409,14 +413,15 @@ func registerBoards(api huma.API, svc *board.Service, feed ticketFeed, idem *ide
 	}, func(ctx context.Context, in *reorderColumnsInput) (*boardOutput, error) {
 		me, _ := auth.FromContext(ctx)
 
-		b, err := svc.ReorderColumns(ctx, me.AccountID, in.ID, in.Body.ColumnIDs)
+		res, err := svc.ReorderColumns(ctx, me.AccountID, in.ID, in.Body.ColumnIDs)
 		if err != nil {
 			return nil, boardError(err, false)
 		}
 
-		feed.publishBoard(b.WorkspaceID, realtime.BoardUpdated, me.AccountID, b)
+		feed.publishBoard(res.Board.WorkspaceID, realtime.BoardUpdated, me.AccountID, res.Board)
+		feed.publishBoards(me.AccountID, res.Others)
 
-		return &boardOutput{Body: asBoardBody(b)}, nil
+		return &boardOutput{Body: asBoardBody(res.Board)}, nil
 	})
 }
 

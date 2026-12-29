@@ -43,5 +43,6 @@ like this?" and the answer is not in the code:
 | [9](0009-team-membership-and-invite-codes.md) | Team membership is the access rule; teams are joined by invite code | Accepted |
 | [10](0010-github-polling.md) | GitHub is polled, not listened to | Accepted |
 | [11](0011-github-rules.md) | What GitHub does to tickets is data a team edits | Accepted |
+| [12](0012-team-columns.md) | A team's boards share their columns | Accepted |
 
 [nygard]: https://github.com/joelparkerhenderson/architecture-decision-record/blob/main/locales/en/templates/decision-record-template-by-michael-nygard/index.md
