@@ -91,6 +91,17 @@ type Pull struct {
 	} `json:"head"`
 }
 
+// Review is one review of a pull request.
+type Review struct {
+	ID          int64     `json:"id"`
+	State       string    `json:"state"` // APPROVED, CHANGES_REQUESTED, DISMISSED, COMMENTED, PENDING
+	SubmittedAt time.Time `json:"submitted_at"`
+	Association string    `json:"author_association"`
+	User        *struct {
+		Login string `json:"login"`
+	} `json:"user"`
+}
+
 // Commit is one commit on the default branch.
 type Commit struct {
 	SHA    string `json:"sha"`
@@ -137,6 +148,7 @@ type Page[T any] struct {
 ┃      DefaultBranch(ctx, repo)             →  string, error
 ┃      Pushes(ctx, repo, etag, seen)        →  Page[Push], error
 ┃      Pulls(ctx, repo, etag, seen)         →  Page[Pull], error
+┃      Reviews(ctx, repo, number)           →  []Review, error
 ┃      Commits(ctx, repo, etag, seen)       →  Page[Commit], error
 ┃      Between(ctx, repo, base, head)       →  Page[Commit], error
 ┃      Runs(ctx, repo, etag, seen)          →  Page[Run], error
@@ -181,6 +193,14 @@ func (c *Client) Pushes(ctx context.Context, repo, etag string, seen func(Push) 
 func (c *Client) Pulls(ctx context.Context, repo, etag string, seen func(Pull) bool) (Page[Pull], error) {
 	return read(ctx, c, "/repos/"+repo+"/pulls",
 		url.Values{"state": {"all"}, "sort": {"updated"}, "direction": {"desc"}}, etag, seen, plain[Pull])
+}
+
+// Reviews reads a pull request's reviews, oldest first.
+func (c *Client) Reviews(ctx context.Context, repo string, number int) ([]Review, error) {
+	page, err := read(ctx, c, "/repos/"+repo+"/pulls/"+strconv.Itoa(number)+"/reviews", nil, "",
+		func(Review) bool { return false }, plain[Review])
+
+	return page.Items, err
 }
 
 // Commits reads the default branch.

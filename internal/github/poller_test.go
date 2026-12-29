@@ -69,6 +69,7 @@ type hub struct {
 	commits []map[string]any
 	between []map[string]any // what a compare answers, oldest first; nil is a 404
 	runs    []map[string]any
+	reviews []map[string]any // of every pull request, oldest first
 
 	status   int // when set, every request is answered with it
 	requests int
@@ -90,6 +91,8 @@ func (h *hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		body = h.pushes
 	case path == "/pulls":
 		body = h.pulls
+	case strings.HasPrefix(path, "/pulls/") && strings.HasSuffix(path, "/reviews"):
+		body = h.reviews
 	case path == "/commits":
 		body = h.commits
 	case path == "/actions/runs":
@@ -143,6 +146,12 @@ func pull(number int, title, branch, sha, from string, minute int, more map[stri
 func ciRun(id int, sha, status, conclusion string, minute int) map[string]any {
 	return map[string]any{"id": id, "run_attempt": 1, "name": "CI", "head_sha": sha, "status": status, "conclusion": conclusion,
 		"html_url": fmt.Sprintf("https://github.com/o/r/actions/runs/%d", id), "created_at": at(id), "updated_at": at(minute)}
+}
+
+// review is made now, so after the repository was followed.
+func review(id int, who, state, association string) map[string]any {
+	return map[string]any{"id": id, "state": state, "author_association": association, "user": map[string]any{"login": who},
+		"submitted_at": time.Now().Add(time.Duration(id) * time.Minute)}
 }
 
 type world struct {
@@ -296,6 +305,7 @@ func TestATicketFollowsItsWork(t *testing.T) {
 	w := newWorld(t)
 	id := w.ticket(t)
 	w.poll(t) // the repository is empty when first read
+	w.exec(t, `UPDATE github_feed SET first_read_at = $1`, at(0))
 
 	w.hub.pushes = []map[string]any{pushed(1, "fix/lbe-1", "aaa")}
 	w.poll(t)
@@ -453,4 +463,72 @@ func TestAnUnknownAccountReadsNothing(t *testing.T) {
 	if w.hub.requests != 0 {
 		t.Errorf("%d requests, want none", w.hub.requests)
 	}
+}
+
+func TestApproval(t *testing.T) {
+	r := func(id int64, who, state, association string) Review {
+		out := Review{ID: id, State: state, Association: association, SubmittedAt: at(int(id))}
+		out.User = &struct {
+			Login string `json:"login"`
+		}{who}
+		return out
+	}
+	for name, c := range map[string]struct {
+		reviews []Review
+		want    int64
+	}{
+		"none":                      {nil, 0},
+		"approved":                  {[]Review{r(1, "ann", "APPROVED", "OWNER")}, 1},
+		"by a stranger":             {[]Review{r(1, "eve", "APPROVED", "NONE"), r(2, "eli", "APPROVED", "CONTRIBUTOR")}, 0},
+		"a stranger cannot block":   {[]Review{r(1, "ann", "APPROVED", "MEMBER"), r(2, "eve", "CHANGES_REQUESTED", "NONE")}, 1},
+		"a comment changes nothing": {[]Review{r(1, "ann", "APPROVED", "OWNER"), r(2, "ann", "COMMENTED", "OWNER")}, 1},
+		"taken back":                {[]Review{r(1, "ann", "APPROVED", "OWNER"), r(2, "ann", "DISMISSED", "OWNER")}, 0},
+		"someone wants changes":     {[]Review{r(1, "ann", "APPROVED", "OWNER"), r(2, "bob", "CHANGES_REQUESTED", "COLLABORATOR")}, 0},
+		"then is satisfied": {[]Review{r(1, "bob", "CHANGES_REQUESTED", "COLLABORATOR"), r(2, "ann", "APPROVED", "OWNER"),
+			r(3, "bob", "APPROVED", "COLLABORATOR")}, 3},
+	} {
+		if got, ok := approval(c.reviews); got.ID != c.want || ok != (c.want != 0) {
+			t.Errorf("%s: %d, %v, want %d", name, got.ID, ok, c.want)
+		}
+	}
+}
+
+func TestAnApprovalIsNoticedOnce(t *testing.T) {
+	w := newWorld(t)
+	id := w.ticket(t)
+	w.poll(t)
+	w.hub.pulls = []map[string]any{pull(7, "LBE-1", "x", "aaa", repo, 2, nil)}
+	w.poll(t)
+	want(t, w.triggers(t, id, false), "pull_opened")
+
+	w.hub.reviews = []map[string]any{review(1, "ann", "APPROVED", "OWNER")}
+	w.hub.pulls = []map[string]any{pull(7, "LBE-1", "x", "aaa", repo, 2, map[string]any{"updated_at": at(5)})}
+	w.poll(t)
+	w.hub.pulls = []map[string]any{pull(7, "LBE-1", "x", "aaa", repo, 2, map[string]any{"updated_at": at(6)})}
+	w.poll(t)
+	want(t, w.triggers(t, id, false), "pull_opened", "pull_approved")
+}
+
+// The first read takes one page. A pull request merged long ago, below it, turns up when
+// someone comments: linked, and not taken for a merge that just happened.
+func TestAnOldPullRequestIsNotNews(t *testing.T) {
+	w := newWorld(t)
+	id := w.ticket(t)
+	w.poll(t)
+	w.exec(t, `UPDATE github_feed SET first_read_at = $1`, at(60))
+
+	w.hub.reviews = []map[string]any{review(1, "ann", "APPROVED", "OWNER")}
+	w.hub.pulls = []map[string]any{pull(7, "LBE-1", "x", "aaa", repo, 2,
+		map[string]any{"state": "closed", "updated_at": at(90), "closed_at": at(9), "merged_at": at(9)})}
+	w.poll(t)
+	want(t, w.triggers(t, id, false))
+	if got := w.one(t, `SELECT state FROM github_link WHERE kind = 'pull'`); got != "merged" {
+		t.Errorf("link is %s, want merged", got)
+	}
+
+	// Open since before, it may have just been given its id.
+	w.hub.reviews = nil
+	w.hub.pulls = []map[string]any{pull(8, "LBE-1", "y", "bbb", repo, 3, map[string]any{"updated_at": at(91)})}
+	w.poll(t)
+	want(t, w.triggers(t, id, false), "pull_opened")
 }

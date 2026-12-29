@@ -68,6 +68,9 @@ func TestLiveRulesMoveTheTicket(t *testing.T) {
 	id := w.ticket(t)
 	w.poll(t)
 	a, _ := w.poller.store.Automation(context.Background(), w.me, w.team)
+	for i := range a.Rules {
+		a.Rules[i].ClosingOnly = a.Rules[i].Trigger == Landed
+	}
 	w.save(t, ModeLive, a.Rules...)
 
 	w.hub.pushes = []map[string]any{pushed(1, "lbe-1", "aaa")}
@@ -295,5 +298,40 @@ func TestSaveChecksVersionReachAndRules(t *testing.T) {
 	}
 	if a, err := store.Automation(ctx, w.me, w.team); err != nil || a.Mode != ModeTest || a.Version != 1 || len(a.Rules) != 1 {
 		t.Errorf("after refusals: %+v, %v", a, err)
+	}
+}
+
+// The suggested rules: whichever of approved, merged or landed comes first finishes it.
+func TestSuggestedRulesFinishATicket(t *testing.T) {
+	closed := map[string]any{"state": "closed", "updated_at": later(at(0), time.Now().Add(time.Hour)),
+		"closed_at": time.Now().Add(time.Hour), "merged_at": time.Now().Add(time.Hour)}
+	for name, happens := range map[string]func(*hub){
+		"approved": func(h *hub) {
+			h.pulls = []map[string]any{pull(7, "LBE-1", "x", "aaa", repo, 2, nil)}
+			h.reviews = []map[string]any{review(1, "ann", "APPROVED", "COLLABORATOR")}
+		},
+		"merged": func(h *hub) { h.pulls = []map[string]any{pull(7, "LBE-1", "x", "aaa", repo, 2, closed)} },
+		"landed": func(h *hub) { h.commits = []map[string]any{commit("ccc", "Merge fix/LBE-1: one lock", 0)} },
+	} {
+		w := newWorld(t)
+		id := w.ticket(t)
+		w.poll(t)
+		a, _ := w.poller.store.Automation(context.Background(), w.me, w.team)
+		w.save(t, ModeLive, a.Rules...)
+		happens(w.hub)
+		w.poll(t)
+		if got := w.at(t, id); got != "Done" {
+			t.Errorf("%s: ticket at %s, want Done", name, got)
+		}
+	}
+}
+
+// A team with somewhere for approved work to wait gets it suggested.
+func TestApprovedWorkWaitsWhereTheTeamSays(t *testing.T) {
+	for _, r := range suggest([]status{{ID: "r", Name: "Code Review", Category: "in_progress", Position: 1},
+		{ID: "m", Name: "Merge Ready", Category: "in_progress", Position: 2}, {ID: "d", Name: "Merged", Category: "done", Position: 3}}) {
+		if r.Trigger == PullRequestApproved && *r.ToID != "m" || r.Trigger == PullRequestMerged && *r.ToID != "d" {
+			t.Errorf("%s goes to %s", r.Trigger, *r.ToID)
+		}
 	}
 }

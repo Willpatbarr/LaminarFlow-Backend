@@ -316,6 +316,7 @@ func suggest(has []status) []Rule {
 	doing := or(pick("in_progress", "progress", "doing"), first("in_progress"))
 	review := pick("in_progress", "review")
 	done := or(pick("done", "merged", "done"), first("done"))
+	approved := or(or(pick("in_progress", "ready", "approved"), pick("done", "ready", "approved")), done)
 
 	rules := []Rule{}
 	add := func(r Rule) {
@@ -325,7 +326,11 @@ func suggest(has []status) []Rule {
 	}
 	add(Rule{Trigger: BranchPushed, From: FromListed, FromIDs: waiting, ToID: doing, Enabled: true})
 	add(Rule{Trigger: PullRequestOpened, From: FromEarlier, ToID: review, Enabled: true})
-	add(Rule{Trigger: Landed, From: FromEarlier, ClosingOnly: true, ToID: done, Enabled: true})
+	add(Rule{Trigger: PullRequestApproved, From: FromEarlier, ToID: approved, Enabled: true})
+	add(Rule{Trigger: PullRequestMerged, From: FromEarlier, ToID: done, Enabled: true})
+	// Any commit that names the ticket, not only "Fixes LBE-84": a team that lands work in
+	// parts turns ClosingOnly on.
+	add(Rule{Trigger: Landed, From: FromEarlier, ToID: done, Enabled: true})
 	if review != nil {
 		add(Rule{Trigger: CIFailed, From: FromListed, FromIDs: []string{*review}, ToID: doing, Enabled: false})
 	}

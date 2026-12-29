@@ -94,6 +94,20 @@ func (s *Service) cursor(ctx context.Context, repo, feed string) (at string, rea
 	return at, true, nil
 }
 
+// since is when a feed was first read; false when it never was.
+func (s *Service) since(ctx context.Context, repo, feed string) (at time.Time, read bool, err error) {
+	err = s.pool.QueryRow(ctx,
+		`SELECT first_read_at FROM github_feed WHERE repo = $1 AND feed = $2`, repo, feed).Scan(&at)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("github: read first read: %w", err)
+	}
+
+	return at, true, nil
+}
+
 // setCursor is written last, once everything up to it is stored: a crash before it reads
 // the same items again, and every other write here is safe to repeat.
 func (s *Service) setCursor(ctx context.Context, repo, feed, at string) error {

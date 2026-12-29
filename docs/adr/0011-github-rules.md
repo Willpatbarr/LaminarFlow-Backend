@@ -32,6 +32,12 @@ Test mode decides every event and writes down what it would have done. It is whe
 starts. A team that has saved nothing gets suggestions guessed from its status names, and a guess
 is not allowed to move anything until a person has saved it as live.
 
+The suggestions finish a ticket on whichever comes first: its pull request approved, merged, or a
+commit naming it on the default branch. An approved one goes to a status named like "Merge Ready"
+instead if the team has one. A commit need not say "Fixes": this team's own history never does. The
+cost is that part of the work landing finishes the ticket, and a team that lands in parts turns
+`closing_only` on.
+
 ### 4. Every event is answered
 
 `github_event` keeps the outcome, and the reason when nothing moved, in words. "Why did it not

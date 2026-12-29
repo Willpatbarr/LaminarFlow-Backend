@@ -261,6 +261,11 @@ func (p *Poller) pushes(ctx context.Context, me, repo string) error {
 }
 
 func (p *Poller) pulls(ctx context.Context, me, repo string) error {
+	since, _, err := p.store.since(ctx, repo, feedPull)
+	if err != nil {
+		return err
+	}
+
 	return follow(ctx, p, repo, feedPull, p.client.Pulls,
 		func(cursor string, it Pull) bool { return it.UpdatedAt.Before(moment(cursor)) },
 		func(cursor string, items []Pull) string {
@@ -277,11 +282,23 @@ func (p *Poller) pulls(ctx context.Context, me, repo string) error {
 					continue
 				}
 
+				names := named(it.Body, it.Title, it.Head.Ref)
 				key := "pull:" + repo + ":" + strconv.Itoa(it.Number)
 				state, happened := PullDraft, []occurrence(nil)
 				if !it.Draft || it.MergedAt != nil {
 					state = PullOpen
 					happened = append(happened, occurrence{PullRequestOpened, key + ":opened", it.CreatedAt})
+				}
+				// Reviews cost a request for each pull request, so only for one that names something
+				// and is not old news. On the first read everything is.
+				if len(names) > 0 && !first && (it.State == "open" || it.MergedAt != nil && !it.MergedAt.Before(since)) {
+					reviews, err := p.client.Reviews(ctx, repo, it.Number)
+					if err != nil {
+						return err
+					}
+					if r, ok := approval(reviews); ok {
+						happened = append(happened, occurrence{PullRequestApproved, key + ":approved:" + strconv.FormatInt(r.ID, 10), r.SubmittedAt})
+					}
 				}
 				switch {
 				case it.MergedAt != nil:
@@ -292,14 +309,57 @@ func (p *Poller) pulls(ctx context.Context, me, repo string) error {
 					happened = append(happened, occurrence{PullRequestClosed, key + ":closed:" + it.ClosedAt.UTC().Format(time.RFC3339), *it.ClosedAt})
 				}
 
+				// What happened before the repository was followed is not news, however late the pull
+				// request turns up. An open one that opened back then is: it may have just left draft,
+				// or been given its id.
+				var old, news []occurrence
+				for _, h := range happened {
+					if h.at.Before(since) && (h.trigger != PullRequestOpened || it.State != "open") {
+						old = append(old, h)
+					} else {
+						news = append(news, h)
+					}
+				}
+
 				link := Link{Repo: repo, Kind: KindPull, Ref: strconv.Itoa(it.Number), Title: it.Title,
 					URL: it.URL, State: &state, HeadSHA: it.Head.SHA, OccurredAt: it.UpdatedAt}
-				if err := p.record(ctx, me, first, named(it.Body, it.Title, it.Head.Ref), link, happened...); err != nil {
+				if err := p.record(ctx, me, first, names, link, news...); err != nil {
+					return err
+				}
+				if err := p.record(ctx, me, true, names, link, old...); err != nil {
 					return err
 				}
 			}
 			return nil
 		})
+}
+
+// approval is the newest approval of a pull request that is approved: at least one stands and
+// no request for changes does. Each person's last word counts, and only from people with
+// access: on a public repository anyone at all can press Approve.
+func approval(reviews []Review) (Review, bool) {
+	last := map[string]Review{}
+	for _, r := range reviews {
+		if r.User == nil || !slices.Contains([]string{"OWNER", "MEMBER", "COLLABORATOR"}, r.Association) {
+			continue
+		}
+		switch r.State {
+		case "APPROVED", "CHANGES_REQUESTED", "DISMISSED":
+			last[r.User.Login] = r
+		}
+	}
+
+	var newest Review
+	for _, r := range last {
+		if r.State == "CHANGES_REQUESTED" {
+			return Review{}, false
+		}
+		if r.State == "APPROVED" && r.SubmittedAt.After(newest.SubmittedAt) {
+			newest = r
+		}
+	}
+
+	return newest, newest.ID != 0
 }
 
 // commits watches the default branch's newest commit, and asks GitHub what arrived between

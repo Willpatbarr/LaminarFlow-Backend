@@ -32,7 +32,12 @@ exception: GitHub lists commits by date, so a branch of older commits merged tod
 ones already read. There the server asks what lies between the last commit seen and the newest.
 
 A feed read for the first time records links and CI but no events. Connecting a repository
-does not replay its history onto the board.
+does not replay its history onto the board. That read takes one page, so an older pull request turns
+up whenever someone next comments on it; `github_feed.first_read_at` is how its merge, long ago, is
+told from one that just happened.
+
+Reviews have no feed. A pull request's are asked for when it changes, which being approved is, and
+only if it names a ticket.
 
 ### 3. Tickets are found by their id
 
@@ -41,7 +46,8 @@ tied to a project: ids are unique in a workspace, and one repository can hold se
 projects' tickets.
 
 A pull request from a fork is ignored. On a public repository anyone can open one, with any
-ticket id in its title.
+ticket id in its title. Anyone can approve one there too, so only a review from someone with access
+to the repository counts.
 
 ### 4. It acts as one account
 
