@@ -33,7 +33,8 @@ may read what happened to it. There is no write operation; entries exist only as
   of "You" for a change an agent made with the person's own token. `label` is a copy taken when the change was
   made: revoking or deleting the token does not change it. `id` is the token's id (as in
   `POST /api/v1/auth/tokens/list`), and becomes `null` only if the token row itself is deleted (its account was deleted);
-  `label` stays. Nothing secret is sent: not the prefix, not any part of the token. Entries written before
+  `label` stays. A move made by the team's GitHub rules (ADR 0011) has the label `GitHub` and no `id`: no token
+  made it. Nothing secret is sent: not the prefix, not any part of the token. Entries written before
   `0056` have `null`: which token made them was never stored. The same object is on comments and review
   requests (the token the comment was created with; an edit does not change it).
 * `summary_before` / `summary_after` are not diffs. For `status_changed`, `assignee_changed`, `parent_changed`

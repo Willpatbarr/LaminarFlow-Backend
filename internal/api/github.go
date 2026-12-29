@@ -8,6 +8,7 @@
 ╠═ reached from ════════════════════════════════════════════════════════════════════════
 ║      NewHumaAPI  →  GET · PUT /api/v1/teams/{id}/github-rules
 ║                     GET /api/v1/teams/{id}/github-log
+║                     GET /api/v1/tickets/{id}/github
 ║      main        →  the poller's announcer
 ╚═══════════════════════════════════════════════════════════════════════════════════════
 */
@@ -81,7 +82,7 @@ type githubRulesOutput struct {
 	}
 }
 
-type githubTeamInput struct {
+type githubIDInput struct {
 	ID string `path:"id" format:"uuid"`
 }
 
@@ -120,6 +121,33 @@ type githubLogOutput struct {
 	}
 }
 
+type githubRunBody struct {
+	Workflow   string    `json:"workflow"`
+	Status     string    `json:"status" doc:"GitHub's own word: queued, in_progress, completed and others."`
+	Conclusion *string   `json:"conclusion" nullable:"true" doc:"GitHub's own word, once completed: success, failure, cancelled, skipped and others."`
+	URL        string    `json:"url"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
+type githubLinkBody struct {
+	Kind       string          `json:"kind" enum:"branch,pull,commit"`
+	Repo       string          `json:"repo" doc:"owner/name"`
+	Ref        string          `json:"ref" doc:"The branch's name, the pull request's number or the commit's sha."`
+	Title      string          `json:"title"`
+	URL        string          `json:"url"`
+	State      *string         `json:"state" nullable:"true" enum:"draft,open,merged,closed" doc:"A pull request's. Null for a branch or a commit."`
+	CI         string          `json:"ci" enum:"none,running,passed,failed,cancelled" doc:"The runs on its newest commit, together."`
+	Runs       []githubRunBody `json:"runs" nullable:"false"`
+	OccurredAt time.Time       `json:"occurred_at"`
+}
+
+type ticketGitHubOutput struct {
+	Body struct {
+		CI    string           `json:"ci" enum:"none,running,passed,failed,cancelled" doc:"The one to show for the ticket: that of the newest link that has runs."`
+		Links []githubLinkBody `json:"links" nullable:"false" doc:"Newest first, at most 100."`
+	}
+}
+
 func asGitHubRules(a github.Automation) *githubRulesOutput {
 	out := &githubRulesOutput{}
 	out.Body.Mode, out.Body.Version = a.Mode, a.Version
@@ -146,6 +174,8 @@ func asGitHubRules(a github.Automation) *githubRulesOutput {
 func githubError(err error) error {
 	var bad *github.InvalidRule
 	switch {
+	case errors.Is(err, github.ErrTicketNotFound):
+		return NewError(http.StatusNotFound, CodeTicketNotFound, "no such ticket")
 	case errors.Is(err, github.ErrTeamNotFound):
 		return NewError(http.StatusNotFound, CodeTeamNotFound, "no such team")
 	case errors.Is(err, github.ErrStale):
@@ -175,7 +205,7 @@ func registerGitHub(api huma.API, svc *github.Service) {
 		Path:        V1 + "/teams/{id}/github-rules",
 		Summary:     "Read what GitHub activity does to a team's tickets",
 		Metadata:    needs(auth.TeamRead),
-	}, func(ctx context.Context, in *githubTeamInput) (*githubRulesOutput, error) {
+	}, func(ctx context.Context, in *githubIDInput) (*githubRulesOutput, error) {
 		me, _ := auth.FromContext(ctx)
 		a, err := svc.Automation(ctx, me.AccountID, in.ID)
 		if err != nil {
@@ -236,6 +266,42 @@ func registerGitHub(api huma.API, svc *github.Service) {
 	})
 }
 
+// registerTicketGitHub registers GET /tickets/{id}/github.
+func registerTicketGitHub(api huma.API, svc *github.Service) {
+	huma.Register(api, huma.Operation{
+		OperationID: "get-ticket-github",
+		Method:      http.MethodGet,
+		Path:        V1 + "/tickets/{id}/github",
+		Summary:     "A ticket's branches, pull requests and commits on GitHub, and their CI",
+		Description: "Empty when nothing on GitHub names the ticket, or the server follows no repository. Up to a minute behind GitHub. " +
+			"`ticket.github_updated` on the change feed says when to read it again.",
+		Metadata: needs(auth.TicketRead),
+	}, func(ctx context.Context, in *githubIDInput) (*ticketGitHubOutput, error) {
+		me, _ := auth.FromContext(ctx)
+		s, err := svc.TicketStatus(ctx, me.AccountID, in.ID)
+		if err != nil {
+			return nil, githubError(err)
+		}
+
+		out := &ticketGitHubOutput{}
+		out.Body.CI = s.CI
+		out.Body.Links = make([]githubLinkBody, len(s.Links))
+		for i, l := range s.Links {
+			b := githubLinkBody{Kind: l.Kind, Repo: l.Repo, Ref: l.Ref, Title: l.Title, URL: l.URL, State: l.State, CI: l.CI,
+				Runs: make([]githubRunBody, len(l.Runs)), OccurredAt: l.OccurredAt.UTC()}
+			for j, r := range l.Runs {
+				b.Runs[j] = githubRunBody{Workflow: r.Workflow, Status: r.Status, URL: r.URL, UpdatedAt: r.UpdatedAt.UTC()}
+				if r.Conclusion != "" {
+					b.Runs[j].Conclusion = &r.Conclusion
+				}
+			}
+			out.Body.Links[i] = b
+		}
+
+		return out, nil
+	})
+}
+
 type githubAnnouncer struct{ feed ticketFeed }
 
 // NewGitHubAnnouncer publishes what the poller changes on the change feed, as the same
@@ -249,4 +315,8 @@ func (a githubAnnouncer) TicketMoved(ctx context.Context, accountID string, t ti
 		a.feed.publish(ctx, realtime.TicketUpdated, accountID, o)
 	}
 	a.feed.publish(ctx, realtime.TicketUpdated, accountID, t)
+}
+
+func (a githubAnnouncer) GitHubUpdated(ctx context.Context, accountID string, t ticket.Ticket) {
+	a.feed.publishGitHub(ctx, accountID, t)
 }

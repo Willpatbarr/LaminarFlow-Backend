@@ -47,6 +47,9 @@ const batch = 500
 type Announcer interface {
 	// TicketMoved follows a committed move. renumbered are the other tickets it shifted.
 	TicketMoved(ctx context.Context, accountID string, t ticket.Ticket, renumbered []ticket.Ticket)
+
+	// GitHubUpdated follows a change to a ticket's links or their CI.
+	GitHubUpdated(ctx context.Context, accountID string, t ticket.Ticket)
 }
 
 // Decision is what the rules say about one event. Reason is for a person, and says why not

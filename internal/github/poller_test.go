@@ -159,7 +159,12 @@ type world struct {
 	done    string
 
 	announced []string // what the poller told clients: ticket ids
+	refreshed []string // and whose GitHub status it said changed
 	via       []string // what each of their log entries was made through
+}
+
+func (w *world) GitHubUpdated(_ context.Context, _ string, t ticket.Ticket) {
+	w.refreshed = append(w.refreshed, t.ID)
 }
 
 func (w *world) TicketMoved(_ context.Context, _ string, t ticket.Ticket, _ []ticket.Ticket) {

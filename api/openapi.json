@@ -2409,6 +2409,79 @@
         ],
         "type": "object"
       },
+      "GithubLinkBody": {
+        "additionalProperties": false,
+        "properties": {
+          "ci": {
+            "description": "The runs on its newest commit, together.",
+            "enum": [
+              "none",
+              "running",
+              "passed",
+              "failed",
+              "cancelled"
+            ],
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "branch",
+              "pull",
+              "commit"
+            ],
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "ref": {
+            "description": "The branch's name, the pull request's number or the commit's sha.",
+            "type": "string"
+          },
+          "repo": {
+            "description": "owner/name",
+            "type": "string"
+          },
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/GithubRunBody"
+            },
+            "type": "array"
+          },
+          "state": {
+            "description": "A pull request's. Null for a branch or a commit.",
+            "enum": [
+              "draft",
+              "open",
+              "merged",
+              "closed"
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "repo",
+          "ref",
+          "title",
+          "url",
+          "state",
+          "ci",
+          "runs",
+          "occurred_at"
+        ],
+        "type": "object"
+      },
       "GithubLogBody": {
         "additionalProperties": false,
         "properties": {
@@ -2684,6 +2757,40 @@
           "version",
           "rules",
           "triggers"
+        ],
+        "type": "object"
+      },
+      "GithubRunBody": {
+        "additionalProperties": false,
+        "properties": {
+          "conclusion": {
+            "description": "GitHub's own word, once completed: success, failure, cancelled, skipped and others.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "description": "GitHub's own word: queued, in_progress, completed and others.",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "workflow": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "workflow",
+          "status",
+          "conclusion",
+          "url",
+          "updated_at"
         ],
         "type": "object"
       },
@@ -5790,6 +5897,43 @@
           "updated_by",
           "position",
           "version"
+        ],
+        "type": "object"
+      },
+      "TicketGitHubOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/TicketGitHubOutputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "ci": {
+            "description": "The one to show for the ticket: that of the newest link that has runs.",
+            "enum": [
+              "none",
+              "running",
+              "passed",
+              "failed",
+              "cancelled"
+            ],
+            "type": "string"
+          },
+          "links": {
+            "description": "Newest first, at most 100.",
+            "items": {
+              "$ref": "#/components/schemas/GithubLinkBody"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "ci",
+          "links"
         ],
         "type": "object"
       },
@@ -12002,6 +12146,46 @@
           }
         },
         "summary": "Unlink a document from a ticket"
+      }
+    },
+    "/api/v1/tickets/{id}/github": {
+      "get": {
+        "description": "Empty when nothing on GitHub names the ticket, or the server follows no repository. Up to a minute behind GitHub. `ticket.github_updated` on the change feed says when to read it again.",
+        "operationId": "get-ticket-github",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketGitHubOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "A ticket's branches, pull requests and commits on GitHub, and their CI"
       }
     },
     "/api/v1/tickets/{id}/move": {

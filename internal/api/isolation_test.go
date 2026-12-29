@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/auth"
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/realtime"
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/ticket"
 
 	"github.com/coder/websocket"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -212,6 +214,7 @@ func isoProbes() map[string]isoProbe {
 		"PUT " + V1 + "/tickets/{ticket}":                    {body: ticketPut, header: [2]string{"If-Match", `"1"`}},
 		"POST " + V1 + "/tickets/{ticket}/documents":         {body: map[string]any{"document_id": "{b_doc}"}},
 		"DELETE " + V1 + "/tickets/{ticket}/documents/{doc}": {},
+		"GET " + V1 + "/tickets/{ticket}/github":             {},
 		"POST " + V1 + "/tickets/{ticket}/move":              {body: map[string]any{"status_id": "{status}"}},
 		"POST " + V1 + "/tickets/{ticket}/unarchive":         {},
 	}
@@ -917,6 +920,10 @@ func (w *isoWorld) everyEvent(t *testing.T) {
 	do(http.MethodPut, V1+"/tickets/"+tk, map[string]any{"title": isoMark + " e2", "description": "", "status_id": nil, "assignee_id": nil})
 	do(http.MethodDelete, V1+"/tickets/"+tk, nil)
 	do(http.MethodPost, V1+"/tickets/"+tk+"/unarchive", nil)
+	// ticket.github_updated, which the poller publishes
+	hub, _ := muxHubs.Load(mux)
+	NewGitHubAnnouncer(w.f.pool, hub.(*realtime.Hub)).GitHubUpdated(context.Background(), w.alice.AccountID,
+		ticket.Ticket{ID: tk, ProjectID: ids["project"]})
 	// ticket.document_linked / _unlinked
 	do(http.MethodPost, V1+"/tickets/"+tk+"/documents", map[string]any{"document_id": ids["teamdoc"]})
 	do(http.MethodDelete, V1+"/tickets/"+tk+"/documents/"+ids["teamdoc"], nil)

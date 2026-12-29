@@ -111,3 +111,56 @@ func TestAReadRuleHasEveryFieldOfASavedOne(t *testing.T) {
 		t.Errorf("GithubRuleOut has %d members, want %d", len(out.Properties), len(in.Properties)+1)
 	}
 }
+
+func TestATicketsGitHubStatusOverHTTP(t *testing.T) {
+	f := newFeed(t)
+	id := f.withStatus(t, "x", f.team(t).Statuses[0].ID).ID
+	path := V1 + "/tickets/" + id + "/github"
+
+	type wire struct {
+		CI    string `json:"ci"`
+		Links []struct {
+			Kind  string  `json:"kind"`
+			State *string `json:"state"`
+			CI    string  `json:"ci"`
+			Runs  []struct {
+				Workflow   string  `json:"workflow"`
+				Conclusion *string `json:"conclusion"`
+			} `json:"runs"`
+		} `json:"links"`
+	}
+	read := func() wire {
+		t.Helper()
+		rec := call(t, f.mux, http.MethodGet, path, nil, f.sarahC)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("get: %d %.300s", rec.Code, rec.Body)
+		}
+		var out wire
+		decode(t, rec, &out)
+		return out
+	}
+
+	if got := read(); got.CI != "none" || got.Links == nil || len(got.Links) != 0 {
+		t.Errorf("nothing on GitHub: %+v", got)
+	}
+
+	for _, q := range []string{
+		`INSERT INTO github_link (ticket_id, repo, kind, ref, title, url, state, head_sha, occurred_at)
+		 VALUES ('` + id + `', 'o/r', 'pull', '7', 'x', 'https://github.com/o/r/pull/7', 'open', 'aaa', now())`,
+		`INSERT INTO github_run (repo, run_id, attempt, workflow, head_sha, status, conclusion, url, created_at, updated_at)
+		 VALUES ('o/r', 1, 1, 'CI', 'aaa', 'completed', 'failure', 'https://github.com/o/r/actions/runs/1', now(), now())`,
+	} {
+		if _, err := f.pool.Exec(testCtx(t), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := read()
+	if got.CI != "failed" || len(got.Links) != 1 || got.Links[0].Kind != "pull" || *got.Links[0].State != "open" ||
+		len(got.Links[0].Runs) != 1 || got.Links[0].Runs[0].Workflow != "CI" || *got.Links[0].Runs[0].Conclusion != "failure" {
+		t.Errorf("a failing pull request: %+v", got)
+	}
+
+	if rec := call(t, f.mux, http.MethodGet, path, nil, f.carolC); rec.Code != http.StatusNotFound {
+		t.Errorf("an outsider: %d", rec.Code)
+	}
+}

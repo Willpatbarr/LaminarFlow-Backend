@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/url"
 	"slices"
 	"strconv"
@@ -60,6 +61,9 @@ type Poller struct {
 	etags    map[string]string
 	branches map[string]string
 
+	// touched is the tickets whose links or CI changed in this poll.
+	touched map[string]bool
+
 	// said is the last problem logged about each thing, so one that lasts is logged once.
 	said map[string]string
 }
@@ -68,7 +72,7 @@ type Poller struct {
 // announce may be nil, which tells nobody.
 func NewPoller(client *Client, store *Service, tickets *ticket.Service, accounts *account.Service, announce Announcer, repos []string, email string) *Poller {
 	return &Poller{client: client, store: store, tickets: tickets, accounts: accounts, announce: announce, repos: repos, email: email,
-		etags: map[string]string{}, branches: map[string]string{}, said: map[string]string{}}
+		etags: map[string]string{}, branches: map[string]string{}, touched: map[string]bool{}, said: map[string]string{}}
 }
 
 // Run polls until ctx ends.
@@ -104,6 +108,7 @@ func (p *Poller) Poll(ctx context.Context) time.Duration {
 
 	// Whatever was read is acted on, even when something else could not be.
 	p.note(ctx, "rules", p.automate(ctx, me))
+	p.note(ctx, "announce", p.refresh(ctx, me))
 	if limited != nil {
 		return max(time.Until(limited.Until), idleEvery)
 	}
@@ -115,6 +120,27 @@ func (p *Poller) Poll(ctx context.Context) time.Duration {
 	}
 
 	return idleEvery
+}
+
+// refresh tells clients whose tickets have news on GitHub, once each per poll.
+func (p *Poller) refresh(ctx context.Context, me string) error {
+	ids := slices.Sorted(maps.Keys(p.touched))
+	clear(p.touched)
+	if p.announce == nil {
+		return nil
+	}
+	for _, id := range ids {
+		t, err := p.tickets.Get(ctx, me, id)
+		if errors.Is(err, ticket.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		p.announce.GitHubUpdated(ctx, me, t)
+	}
+
+	return nil
 }
 
 // note logs a problem when it starts, changes or clears, not once a minute while it lasts.
@@ -370,7 +396,7 @@ func (p *Poller) judge(ctx context.Context, repo, sha string, first bool) error 
 	}
 
 	var happened []Event
-	passed, key := len(runs) > 0, make([]string, 0, len(runs))
+	key := make([]string, 0, len(runs))
 	last := Run{}
 	for _, r := range runs {
 		one := fmt.Sprintf("%d.%d", r.ID, r.Attempt)
@@ -378,20 +404,14 @@ func (p *Poller) judge(ctx context.Context, repo, sha string, first bool) error 
 		if r.UpdatedAt.After(last.UpdatedAt) {
 			last = r
 		}
-		if r.Status != "completed" || Failed(r.Conclusion) || r.Conclusion == "cancelled" {
-			passed = false
-		}
 		if r.Status == "completed" && Failed(r.Conclusion) {
 			happened = append(happened, Event{Trigger: CIFailed, Key: "ci:" + repo + ":" + one + ":failed",
 				URL: r.URL, OccurredAt: r.UpdatedAt})
 		}
 	}
-	if passed {
+	if CIState(runs) == CIIsPassing {
 		happened = append(happened, Event{Trigger: CIPassed, Key: "ci:" + repo + ":" + strings.Join(key, ",") + ":passed",
 			URL: last.URL, OccurredAt: last.UpdatedAt})
-	}
-	if len(happened) == 0 {
-		return nil
 	}
 
 	tickets, err := p.store.ticketsAt(ctx, repo, sha)
@@ -399,6 +419,9 @@ func (p *Poller) judge(ctx context.Context, repo, sha string, first bool) error 
 		return err
 	}
 	for _, id := range tickets {
+		if !first {
+			p.touched[id] = true
+		}
 		for _, e := range happened {
 			e.TicketID, e.Repo = id, repo
 			if err := p.store.addEvent(ctx, e, first); err != nil {
@@ -440,8 +463,12 @@ func (p *Poller) record(ctx context.Context, me string, first bool, named map[st
 		}
 
 		link.TicketID = t.ID
-		if _, err := p.store.saveLink(ctx, link); err != nil {
+		changed, err := p.store.saveLink(ctx, link)
+		if err != nil {
 			return err
+		}
+		if changed && !first {
+			p.touched[t.ID] = true
 		}
 		for _, h := range happened {
 			if err := p.store.addEvent(ctx, Event{TicketID: t.ID, Key: h.key, Trigger: h.trigger, Repo: link.Repo,

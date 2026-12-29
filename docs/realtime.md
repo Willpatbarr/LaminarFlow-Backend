@@ -277,6 +277,15 @@ documents you hold for `ticket_id` (and `ticket_id` in the document's linked tic
 Only a link that actually changed publishes: a repeated `POST` or `DELETE` (both 204) is silent. Archiving
 or unarchiving either end publishes its own `*.archived` / `*.unarchived` and leaves the link alone.
 
+## GitHub events
+
+`ticket.github_updated` says a ticket's branches, pull requests, commits or CI runs on GitHub changed
+(ADR 0010). It carries `type`, `ticket_id`, `project_id`, `actor_id` (the account GitHub is followed
+as) and `at`, and has **no** `version` or `ticket`: the ticket itself did not change. If you are showing
+that ticket's GitHub status, read `GET /tickets/{id}/github` again; otherwise ignore it. At most one
+per ticket per poll. A ticket that a GitHub rule moved publishes `ticket.updated` like any other move,
+and its `activity.created` has a `via_token` of `{"id": null, "label": "GitHub"}`.
+
 ## Comment events (LAM-99)
 
 `comment.created`, `comment.updated` and `comment.deleted` carry `type`, `comment_id`, `actor_id`, `at`,

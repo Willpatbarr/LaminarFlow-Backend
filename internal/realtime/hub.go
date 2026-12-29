@@ -100,6 +100,9 @@ const (
 	TicketDocumentLinked   = "ticket.document_linked"
 	TicketDocumentUnlinked = "ticket.document_unlinked"
 
+	// What GitHub has on a ticket changed: carries TicketID and ProjectID, no body.
+	TicketGitHubUpdated = "ticket.github_updated"
+
 	// LAM-99. A comment event carries the comment in `comment`; see Event.
 	CommentCreated = "comment.created"
 	CommentUpdated = "comment.updated"

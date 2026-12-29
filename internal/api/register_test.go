@@ -66,8 +66,10 @@ func registrationMux(t *testing.T, emptyInstall bool) (*http.ServeMux, *pgxpool.
 	if err != nil {
 		t.Fatalf("attachment storage: %v", err)
 	}
-	mux := NewMux(pool, bundle, testHub(t), WithAttachments(files, testMaxAttachmentBytes))
+	hub := testHub(t)
+	mux := NewMux(pool, bundle, hub, WithAttachments(files, testMaxAttachmentBytes))
 	attachmentRoots.Store(mux, dir)
+	muxHubs.Store(mux, hub)
 
 	return mux, pool
 }
@@ -78,6 +80,10 @@ const testMaxAttachmentBytes = 64 << 10
 // attachmentRoots finds the folder a test mux keeps its files in, so a test can look at
 // the disk. Keyed by mux because registrationMux returns only the mux and the pool.
 var attachmentRoots sync.Map
+
+// muxHubs finds a test mux's *realtime.Hub, for what is published with no request: GitHub
+// polling.
+var muxHubs sync.Map
 
 func call(t *testing.T, mux *http.ServeMux, method, path string, body any, cookie string, header ...string) *httptest.ResponseRecorder {
 	t.Helper()
