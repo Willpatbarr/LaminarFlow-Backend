@@ -4,10 +4,13 @@
 ╠═ declares ════════════════════════════════════════════════════════════════════════════
 ║      TicketStatus            struct
 ║      Service.TicketStatus    method
+║      Service.ProjectStatus   method
 ║      CIState                 func
 ║      ErrTicketNotFound       error
+║      ErrProjectNotFound      error
 ╠═ reached from ════════════════════════════════════════════════════════════════════════
 ║      internal/api  →  GET /api/v1/tickets/{id}/github
+║                       GET /api/v1/projects/{id}/github
 ║      judge         →  whether CI passed
 ╚═══════════════════════════════════════════════════════════════════════════════════════
 */
@@ -35,6 +38,9 @@ const (
 
 // ErrTicketNotFound: no such ticket, or not one of the caller's.
 var ErrTicketNotFound = errors.New("github: ticket not found")
+
+// ErrProjectNotFound: no such project, or not one of the caller's.
+var ErrProjectNotFound = errors.New("github: project not found")
 
 // maxLinks bounds a ticket's links. The newest are kept.
 const maxLinks = 100
@@ -85,44 +91,81 @@ func (s *Service) TicketStatus(ctx context.Context, accountID, ticketID string) 
 		return TicketStatus{}, ErrTicketNotFound
 	}
 
+	all, err := s.statuses(ctx, `l.ticket_id = $1::uuid`, ticketID)
+	if err != nil {
+		return TicketStatus{}, err
+	}
+	// The one there is, not all[ticketID]: a uuid may be asked for in capitals.
+	for _, st := range all {
+		return st, nil
+	}
+
+	return TicketStatus{CI: CINone, Links: []LinkStatus{}}, nil
+}
+
+// ProjectStatus is TicketStatus for every ticket of a project that has any links, by ticket
+// id. Archived tickets are left out.
+func (s *Service) ProjectStatus(ctx context.Context, accountID, projectID string) (map[string]TicketStatus, error) {
+	var ok bool
+	if err := s.pool.QueryRow(ctx, `SELECT `+account.InProjectTeam("$1::uuid", "$2::uuid"), projectID, accountID).Scan(&ok); err != nil {
+		return nil, fmt.Errorf("github: reach: %w", err)
+	}
+	if !ok {
+		return nil, ErrProjectNotFound
+	}
+
+	return s.statuses(ctx, `l.ticket_id IN (SELECT id FROM ticket WHERE project_id = $1::uuid AND archived_at IS NULL)`, projectID)
+}
+
+// statuses reads the links that where picks out of github_link l, with their CI, by ticket id.
+// where is SQL of this file's, and id its $1.
+func (s *Service) statuses(ctx context.Context, where, id string) (map[string]TicketStatus, error) {
 	rows, err := s.pool.Query(ctx,
 		`SELECT ticket_id::text, repo, kind, ref, title, url, state, head_sha, occurred_at
-		   FROM github_link WHERE ticket_id = $1::uuid ORDER BY occurred_at DESC, id LIMIT $2`, ticketID, maxLinks)
+		   FROM (SELECT l.*, row_number() OVER (PARTITION BY l.ticket_id ORDER BY l.occurred_at DESC, l.id) AS nth
+		           FROM github_link l WHERE `+where+`) newest
+		  WHERE nth <= $2 ORDER BY ticket_id, nth`, id, maxLinks)
 	if err != nil {
-		return TicketStatus{}, fmt.Errorf("github: read links: %w", err)
+		return nil, fmt.Errorf("github: read links: %w", err)
 	}
 	links, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Link, error) {
 		var l Link
 		return l, row.Scan(&l.TicketID, &l.Repo, &l.Kind, &l.Ref, &l.Title, &l.URL, &l.State, &l.HeadSHA, &l.OccurredAt)
 	})
 	if err != nil {
-		return TicketStatus{}, fmt.Errorf("github: read links: %w", err)
+		return nil, fmt.Errorf("github: read links: %w", err)
 	}
 
-	runs, err := s.runsOnLinks(ctx, ticketID)
+	runs, err := s.runsOnLinks(ctx, where, id)
 	if err != nil {
-		return TicketStatus{}, err
+		return nil, err
 	}
 
-	out := TicketStatus{CI: CINone, Links: make([]LinkStatus, len(links))}
-	for i, l := range links {
-		on := runs[l.Repo+" "+l.HeadSHA]
-		out.Links[i] = LinkStatus{Link: l, CI: CIState(on), Runs: on}
-		if out.CI == CINone {
-			out.CI = out.Links[i].CI
+	out := map[string]TicketStatus{}
+	for _, l := range links {
+		st, ok := out[l.TicketID]
+		if !ok {
+			st.CI = CINone
 		}
+		on := runs[l.Repo+" "+l.HeadSHA]
+		one := LinkStatus{Link: l, CI: CIState(on), Runs: on}
+		st.Links = append(st.Links, one)
+		if st.CI == CINone {
+			st.CI = one.CI
+		}
+		out[l.TicketID] = st
 	}
 
 	return out, nil
 }
 
-// runsOnLinks is every run on the newest commit of a ticket's links, by "repo sha".
-func (s *Service) runsOnLinks(ctx context.Context, ticketID string) (map[string][]Run, error) {
+// runsOnLinks is every run on the newest commit of the links where picks, by "repo sha".
+func (s *Service) runsOnLinks(ctx context.Context, where, id string) (map[string][]Run, error) {
 	rows, err := s.pool.Query(ctx,
 		`SELECT repo, run_id, attempt, workflow, head_sha, status, coalesce(conclusion, ''), url, created_at, updated_at
 		   FROM github_run r
-		  WHERE EXISTS (SELECT 1 FROM github_link l WHERE l.ticket_id = $1::uuid AND l.repo = r.repo AND l.head_sha = r.head_sha)
-		  ORDER BY workflow, run_id`, ticketID)
+		  WHERE EXISTS (SELECT 1 FROM github_link l WHERE `+where+` AND l.repo = r.repo AND l.head_sha = r.head_sha)
+		  ORDER BY workflow, run_id`, id)
 	if err != nil {
 		return nil, fmt.Errorf("github: read runs: %w", err)
 	}

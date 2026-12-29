@@ -9,6 +9,7 @@
 ║      NewHumaAPI  →  GET · PUT /api/v1/teams/{id}/github-rules
 ║                     GET /api/v1/teams/{id}/github-log
 ║                     GET /api/v1/tickets/{id}/github
+║                     GET /api/v1/projects/{id}/github
 ║      main        →  the poller's announcer
 ╚═══════════════════════════════════════════════════════════════════════════════════════
 */
@@ -18,7 +19,9 @@ package api
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -148,6 +151,37 @@ type ticketGitHubOutput struct {
 	}
 }
 
+type githubPullBody struct {
+	Repo  string `json:"repo" doc:"owner/name"`
+	Ref   string `json:"ref" doc:"The pull request's number."`
+	URL   string `json:"url"`
+	State string `json:"state" enum:"draft,open,merged,closed"`
+}
+
+type githubSummaryBody struct {
+	TicketID string          `json:"ticket_id"`
+	CI       string          `json:"ci" enum:"none,running,passed,failed,cancelled" doc:"As ci in GET /tickets/{id}/github."`
+	Pull     *githubPullBody `json:"pull,omitempty" doc:"The ticket's newest pull request. Absent when it has none."`
+}
+
+type projectGitHubOutput struct {
+	Body struct {
+		Items []githubSummaryBody `json:"items" nullable:"false" doc:"One for each ticket with anything on GitHub, by ticket id."`
+	}
+}
+
+func asGitHubSummary(ticketID string, s github.TicketStatus) githubSummaryBody {
+	out := githubSummaryBody{TicketID: ticketID, CI: s.CI}
+	for _, l := range s.Links {
+		if l.Kind == github.KindPull && l.State != nil {
+			out.Pull = &githubPullBody{Repo: l.Repo, Ref: l.Ref, URL: l.URL, State: *l.State}
+			break
+		}
+	}
+
+	return out
+}
+
 func asGitHubRules(a github.Automation) *githubRulesOutput {
 	out := &githubRulesOutput{}
 	out.Body.Mode, out.Body.Version = a.Mode, a.Version
@@ -176,6 +210,8 @@ func githubError(err error) error {
 	switch {
 	case errors.Is(err, github.ErrTicketNotFound):
 		return NewError(http.StatusNotFound, CodeTicketNotFound, "no such ticket")
+	case errors.Is(err, github.ErrProjectNotFound):
+		return NewError(http.StatusNotFound, CodeProjectNotFound, "no such project")
 	case errors.Is(err, github.ErrTeamNotFound):
 		return NewError(http.StatusNotFound, CodeTeamNotFound, "no such team")
 	case errors.Is(err, github.ErrStale):
@@ -266,7 +302,7 @@ func registerGitHub(api huma.API, svc *github.Service) {
 	})
 }
 
-// registerTicketGitHub registers GET /tickets/{id}/github.
+// registerTicketGitHub registers GET /tickets/{id}/github and GET /projects/{id}/github.
 func registerTicketGitHub(api huma.API, svc *github.Service) {
 	huma.Register(api, huma.Operation{
 		OperationID: "get-ticket-github",
@@ -296,6 +332,30 @@ func registerTicketGitHub(api huma.API, svc *github.Service) {
 				}
 			}
 			out.Body.Links[i] = b
+		}
+
+		return out, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "list-project-github",
+		Method:      http.MethodGet,
+		Path:        V1 + "/projects/{id}/github",
+		Summary:     "The pull request and CI to show on each ticket of a project",
+		Description: "For a board: one read in place of `GET /tickets/{id}/github` for every card. A ticket that is not in it has nothing on GitHub; " +
+			"archived tickets are left out. `ticket.github_updated` on the change feed carries the `project_id` to read again.",
+		Metadata: needs(auth.TicketRead),
+	}, func(ctx context.Context, in *githubIDInput) (*projectGitHubOutput, error) {
+		me, _ := auth.FromContext(ctx)
+		all, err := svc.ProjectStatus(ctx, me.AccountID, in.ID)
+		if err != nil {
+			return nil, githubError(err)
+		}
+
+		out := &projectGitHubOutput{}
+		out.Body.Items = make([]githubSummaryBody, 0, len(all))
+		for _, id := range slices.Sorted(maps.Keys(all)) {
+			out.Body.Items = append(out.Body.Items, asGitHubSummary(id, all[id]))
 		}
 
 		return out, nil

@@ -163,4 +163,34 @@ func TestATicketsGitHubStatusOverHTTP(t *testing.T) {
 	if rec := call(t, f.mux, http.MethodGet, path, nil, f.carolC); rec.Code != http.StatusNotFound {
 		t.Errorf("an outsider: %d", rec.Code)
 	}
+
+	// The project's, for a board. A commit newer than the pull request does not hide it.
+	if _, err := f.pool.Exec(testCtx(t), `INSERT INTO github_link (ticket_id, repo, kind, ref, title, url, head_sha, occurred_at)
+		 VALUES ('`+id+`', 'o/r', 'commit', 'bbb', 'x', 'https://github.com/o/r/commit/bbb', 'bbb', now() + interval '1 minute')`); err != nil {
+		t.Fatal(err)
+	}
+	var projectID string
+	if err := f.pool.QueryRow(testCtx(t), `SELECT project_id::text FROM ticket WHERE id = $1::uuid`, id).Scan(&projectID); err != nil {
+		t.Fatal(err)
+	}
+	path = V1 + "/projects/" + projectID + "/github"
+	rec := call(t, f.mux, http.MethodGet, path, nil, f.sarahC)
+	var board struct {
+		Items []struct {
+			TicketID string `json:"ticket_id"`
+			CI       string `json:"ci"`
+			Pull     *struct {
+				Ref   string `json:"ref"`
+				State string `json:"state"`
+			} `json:"pull"`
+		} `json:"items"`
+	}
+	decode(t, rec, &board)
+	if len(board.Items) != 1 || board.Items[0].TicketID != id || board.Items[0].CI != "failed" ||
+		board.Items[0].Pull == nil || board.Items[0].Pull.Ref != "7" || board.Items[0].Pull.State != "open" {
+		t.Errorf("the project's: %d %.300s", rec.Code, rec.Body)
+	}
+	if rec := call(t, f.mux, http.MethodGet, path, nil, f.carolC); rec.Code != http.StatusNotFound {
+		t.Errorf("an outsider on the project's: %d", rec.Code)
+	}
 }
