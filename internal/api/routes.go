@@ -16,6 +16,7 @@ import (
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/epic"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/export"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/frontend"
+	"github.com/Willpatbarr/LaminarFlow-Backend/internal/github"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/idempotency"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/label"
 	"github.com/Willpatbarr/LaminarFlow-Backend/internal/milestone"
@@ -77,7 +78,8 @@ func NewMux(pool *pgxpool.Pool, bundle fs.FS, hub *realtime.Hub, opts ...MuxOpti
 		savedViewSvc, searchSvc, commentSvc, activity.NewService(pool), attachmentSvc, hub,
 		WithExport(export.NewService(pool, documentSvc, aspectSvc)),
 		WithIdempotency(idempotency.NewStore(pool)),
-		WithDashboards(dashboardSvc))
+		WithDashboards(dashboardSvc),
+		WithGitHub(github.NewService(pool)))
 
 	// The MCP tools call the same service instances, and publish through the same feed, as the
 	// handlers above (LAM-197).

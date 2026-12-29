@@ -103,7 +103,7 @@ func main() {
 	var polling sync.WaitGroup
 	if cfg.GitHubEnabled() {
 		poller := github.NewPoller(github.NewClient(github.DefaultBaseURL, cfg.GitHubToken), github.NewService(pool),
-			ticket.NewService(pool), account.NewService(pool), cfg.GitHubRepoList(), cfg.GitHubAccount)
+			ticket.NewService(pool), account.NewService(pool), api.NewGitHubAnnouncer(pool, hub), cfg.GitHubRepoList(), cfg.GitHubAccount)
 		log.Printf("github: following %s", strings.Join(cfg.GitHubRepoList(), ", "))
 		polling.Go(func() { poller.Run(pollCtx) })
 	}

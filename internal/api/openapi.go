@@ -142,6 +142,7 @@ func NewHumaAPI(mux *http.ServeMux, authSvc *auth.Service, ticketSvc *ticket.Ser
 	registerActivity(api, activitySvc, ticketSvc, documentSvc)
 	registerAttachments(api, attachmentSvc, ticketFeed{hub: hub, projects: projSvc})
 	registerExport(api, ao.export)
+	registerGitHub(api, ao.github)
 	registerDashboard(api, &mcpDeps{
 		tickets: ticketSvc, accounts: accountSvc, teams: teamSvc, projects: projSvc, sprints: sprintSvc,
 		documents: documentSvc, epics: epicSvc, milestones: milestoneSvc, views: savedViewSvc, dashboards: ao.dashboards,

@@ -52,6 +52,7 @@ type Poller struct {
 	store    *Service
 	tickets  *ticket.Service
 	accounts *account.Service
+	announce Announcer
 	repos    []string
 	email    string
 
@@ -64,8 +65,9 @@ type Poller struct {
 }
 
 // NewPoller returns a Poller over repos ("owner/name") that acts as the account with email.
-func NewPoller(client *Client, store *Service, tickets *ticket.Service, accounts *account.Service, repos []string, email string) *Poller {
-	return &Poller{client: client, store: store, tickets: tickets, accounts: accounts, repos: repos, email: email,
+// announce may be nil, which tells nobody.
+func NewPoller(client *Client, store *Service, tickets *ticket.Service, accounts *account.Service, announce Announcer, repos []string, email string) *Poller {
+	return &Poller{client: client, store: store, tickets: tickets, accounts: accounts, announce: announce, repos: repos, email: email,
 		etags: map[string]string{}, branches: map[string]string{}, said: map[string]string{}}
 }
 
@@ -91,14 +93,19 @@ func (p *Poller) Poll(ctx context.Context) time.Duration {
 		return idleEvery
 	}
 
+	var limited *RateLimited
 	for _, repo := range p.repos {
 		err := p.repo(ctx, me, repo)
 		p.note(ctx, repo, err)
-
-		var limited *RateLimited
 		if errors.As(err, &limited) {
-			return max(time.Until(limited.Until), idleEvery)
+			break
 		}
+	}
+
+	// Whatever was read is acted on, even when something else could not be.
+	p.note(ctx, "rules", p.automate(ctx, me))
+	if limited != nil {
+		return max(time.Until(limited.Until), idleEvery)
 	}
 
 	busy, err := p.store.running(ctx, time.Now().Add(-busyFor))
@@ -311,11 +318,13 @@ func (p *Poller) commits(ctx context.Context, me, repo string) error {
 		},
 		func(first bool, items []Commit) error {
 			for _, it := range items {
-				subject, at := firstLine(it.Commit.Message), it.Commit.Committer.Date
+				subject := firstLine(it.Commit.Message)
 				link := Link{Repo: repo, Kind: KindCommit, Ref: it.SHA, Title: subject,
-					URL: it.URL, HeadSHA: it.SHA, OccurredAt: at}
+					URL: it.URL, HeadSHA: it.SHA, OccurredAt: it.Commit.Committer.Date}
+				// Landing is now, not when the commit was written: that is usually before its own
+				// branch was pushed, and events are acted on in order.
 				if err := p.record(ctx, me, first || rewritten, named(it.Commit.Message, subject), link,
-					occurrence{Landed, "commit:" + repo + ":" + it.SHA, at}); err != nil {
+					occurrence{Landed, "commit:" + repo + ":" + it.SHA, time.Now()}); err != nil {
 					return err
 				}
 			}

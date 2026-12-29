@@ -43,7 +43,7 @@ func (viaTokenBody) Schema(huma.Registry) *huma.Schema {
 		AdditionalProperties: false,
 		Description: "The API token a write was made with (LFW-109). A token acts as its owner, so the account is the same either way: " +
 			"this tells a change an agent made with a person's own token from one the person made by hand. Null for a write made in a " +
-			"browser or app session, and for writes made before tokens were recorded. Never any secret part of the token.",
+			"browser or app session, and for writes made before tokens were recorded. A move made by the team's GitHub rules has the label \"GitHub\" and no id. Never any secret part of the token.",
 		Properties: map[string]*huma.Schema{
 			"id": {Type: huma.TypeString, Format: "uuid", Nullable: true,
 				Description: "The token's id, as in POST /api/v1/auth/tokens/list. Null once the token row itself is gone (its account was deleted); the label stays."},

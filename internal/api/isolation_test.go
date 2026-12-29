@@ -192,6 +192,9 @@ func isoProbes() map[string]isoProbe {
 		"POST " + V1 + "/teams/list":                       {self: true, body: list},
 		"GET " + V1 + "/teams/{team}":                      {},
 		"PUT " + V1 + "/teams/{team}":                      {body: map[string]any{"name": "x"}},
+		"GET " + V1 + "/teams/{team}/github-log":           {},
+		"GET " + V1 + "/teams/{team}/github-rules":         {},
+		"PUT " + V1 + "/teams/{team}/github-rules":         {body: map[string]any{"mode": "live", "version": 0, "rules": []any{}}},
 		"GET " + V1 + "/teams/{team}/invite-code":          {},
 		"POST " + V1 + "/teams/{team}/invite-code/replace": {},
 		// A wrong code: the right one would join Bob, which is the feature, not a leak.
@@ -214,6 +217,12 @@ func isoProbes() map[string]isoProbe {
 	}
 }
 
+// isoRule is a GitHub rule list of one, moving tickets from a status to another.
+func isoRule(to, from string) map[string]any {
+	return map[string]any{"mode": "test", "version": 0, "rules": []any{map[string]any{"trigger": "landed", "from": "listed",
+		"from_status_ids": []string{from}, "closing_only": false, "repo": "", "to_status_id": to, "enabled": true}}}
+}
+
 // isoSecondObjects are writes on Bob's own things that name one of Alice's: each must be
 // refused exactly as a missing id is. They are extra rows, not operations, so the
 // exhaustiveness check does not count them.
@@ -234,6 +243,8 @@ func isoSecondObjects() map[string]isoProbe {
 		"ticket milestone":  {method: http.MethodPut, path: V1 + "/tickets/{b_ticket}", body: ticketPut(map[string]any{"milestone_id": "{milestone}"})},
 		"create assignee":   {method: http.MethodPost, path: V1 + "/tickets", body: map[string]any{"project_id": "{b_project}", "title": "x", "assignee_id": "{alice}"}},
 		"create label":      {method: http.MethodPost, path: V1 + "/tickets", body: map[string]any{"project_id": "{b_project}", "title": "x", "label_ids": []string{"{label}"}}},
+		"github rule to":    {method: http.MethodPut, path: V1 + "/teams/{b_team}/github-rules", body: isoRule("{status}", "{b_status}")},
+		"github rule from":  {method: http.MethodPut, path: V1 + "/teams/{b_team}/github-rules", body: isoRule("{b_status}", "{status}")},
 		"move to status":    {method: http.MethodPost, path: V1 + "/tickets/{b_ticket}/move", body: map[string]any{"status_id": "{status}"}},
 		"move near ticket":  {method: http.MethodPost, path: V1 + "/tickets/{b_ticket}/move", body: map[string]any{"status_id": "{b_status}", "before_id": "{ticket}"}},
 		"link doc":          {method: http.MethodPost, path: V1 + "/tickets/{b_ticket}/documents", body: map[string]any{"document_id": "{doc}"}},

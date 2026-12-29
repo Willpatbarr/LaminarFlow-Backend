@@ -157,6 +157,20 @@ type world struct {
 	doing   string
 	review  string
 	done    string
+
+	announced []string // what the poller told clients: ticket ids
+	via       []string // what each of their log entries was made through
+}
+
+func (w *world) TicketMoved(_ context.Context, _ string, t ticket.Ticket, _ []ticket.Ticket) {
+	w.announced = append(w.announced, t.ID)
+	for _, e := range t.Activity {
+		if e.ViaTokenLabel == nil || e.ViaTokenID != nil {
+			w.via = append(w.via, "wrong")
+			continue
+		}
+		w.via = append(w.via, *e.ViaTokenLabel)
+	}
 }
 
 // newWorld is one team of the polling account's with project LBE, and another team it is
@@ -199,7 +213,7 @@ func newWorld(t *testing.T) *world {
 
 	srv := httptest.NewServer(w.hub)
 	t.Cleanup(srv.Close)
-	w.poller = NewPoller(NewClient(srv.URL, "t"), NewService(pool), w.tickets, account.NewService(pool), []string{repo}, "me@EXAMPLE.test")
+	w.poller = NewPoller(NewClient(srv.URL, "t"), NewService(pool), w.tickets, account.NewService(pool), w, []string{repo}, "me@EXAMPLE.test")
 
 	return w
 }
@@ -244,11 +258,12 @@ func (w *world) poll(t *testing.T) time.Duration {
 	return wait
 }
 
-// triggers is a ticket's events in order; quiet ones are left out unless all.
+// triggers is a ticket's events in order; the quiet ones, which no rule was asked about, are
+// left out unless all.
 func (w *world) triggers(t *testing.T, ticketID string, all bool) []string {
 	t.Helper()
 	rows, err := w.pool.Query(context.Background(),
-		`SELECT trigger FROM github_event WHERE ticket_id = $1::uuid AND ($2 OR handled_at IS NULL) ORDER BY occurred_at, key`, ticketID, all)
+		`SELECT trigger FROM github_event WHERE ticket_id = $1::uuid AND ($2 OR outcome IS NOT NULL) ORDER BY occurred_at, key`, ticketID, all)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +333,7 @@ func TestTheFirstReadIsQuiet(t *testing.T) {
 	w.poll(t)
 
 	want(t, w.triggers(t, id, false))
-	want(t, w.triggers(t, id, true), "landed", "branch_pushed", "pull_opened", "ci_passed")
+	want(t, w.triggers(t, id, true), "branch_pushed", "pull_opened", "ci_passed", "landed")
 	if n := w.one(t, `SELECT count(*)::text FROM github_link WHERE ticket_id = $1::uuid`, id); n != "3" {
 		t.Errorf("%s links, want 3", n)
 	}
